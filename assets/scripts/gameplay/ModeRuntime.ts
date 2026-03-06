@@ -5,6 +5,9 @@ const TIME_RUSH_START_SEC = 75;
 const TIME_RUSH_GOAL_SCORE = 10;
 const TIME_RUSH_MAX_SEC = 120;
 const TIME_RUSH_CLEAR_BONUS_SEC = 6;
+const TIME_RUSH_EVENT_INTERVAL_SEC = 12;
+const TIME_RUSH_GOLDEN_BALL_BONUS_SEC = 4;
+const TIME_RUSH_GOLDEN_BALL_BONUS_SCORE = 2;
 
 const TIME_RUSH_RACK_ORDER = ["1", "9", "2", "10", "8", "3", "11", "4", "12", "5", "13", "6", "14", "7", "15"];
 
@@ -38,6 +41,20 @@ function clearBallVelocity(ballNode: Node) {
     if (!body) return;
     body.linearVelocity = new Vec2(0, 0);
     body.angularVelocity = 0;
+}
+
+function pickTimeRushGoldenBall(host: any) {
+    const active = host.all_ball_without_white.filter((v: Node) => v.active);
+    if (active.length <= 0) {
+        host.timeRushGoldenBall = "";
+        host.timeRushGoldenBonusSec = 0;
+        return;
+    }
+    const idx = Math.floor(Math.random() * active.length);
+    const target = active[idx];
+    host.timeRushGoldenBall = target?.name || "";
+    host.timeRushGoldenBonusSec = TIME_RUSH_GOLDEN_BALL_BONUS_SEC;
+    host.showTips(`黄金球事件：打进 ${host.timeRushGoldenBall} 号球可额外 +${TIME_RUSH_GOLDEN_BALL_BONUS_SEC} 秒`);
 }
 
 function rerackTimeRushBalls(host: any) {
@@ -112,6 +129,9 @@ export function applyModePreset(host: any) {
     host.best_streak = 0;
     host.player_target_type = 0;
     host.is_ai_turn = false;
+    host.timeRushEventTick = 0;
+    host.timeRushGoldenBall = "";
+    host.timeRushGoldenBonusSec = 0;
 
     stopModeTimer(host);
     host.all_ball_nodes.forEach((ball: Node) => {
@@ -120,6 +140,7 @@ export function applyModePreset(host: any) {
 
     if (host.currentMode === "timeRush") {
         host.modeTimerSec = TIME_RUSH_START_SEC;
+        pickTimeRushGoldenBall(host);
         startModeTimer(host);
     }
 
@@ -148,6 +169,12 @@ export function startModeTimer(host: any) {
     host.modeTimerRef = setInterval(() => {
         if (host.is_game_over || host.currentSceneName !== "Scene_Gameplay") return;
         host.modeTimerSec -= 1;
+        if (host.currentMode === "timeRush") {
+            host.timeRushEventTick = Math.max(0, (host.timeRushEventTick || 0) + 1);
+            if (host.timeRushEventTick % TIME_RUSH_EVENT_INTERVAL_SEC === 0) {
+                pickTimeRushGoldenBall(host);
+            }
+        }
         updateModeHud(host);
         if (host.modeTimerSec <= 0) {
             const win = host.modeScore >= TIME_RUSH_GOAL_SCORE;
@@ -179,6 +206,14 @@ export function handleModeAfterShot(host: any): boolean {
             if (bonusSec >= 3) {
                 host.showTips(`连进 ${potted.length} 球，时间 +${bonusSec} 秒`);
             }
+
+            const golden = String(host.timeRushGoldenBall || "");
+            if (golden && pottedNames.has(golden)) {
+                host.modeScore += TIME_RUSH_GOLDEN_BALL_BONUS_SCORE;
+                host.modeTimerSec = clamp(host.modeTimerSec + TIME_RUSH_GOLDEN_BALL_BONUS_SEC, 0, TIME_RUSH_MAX_SEC);
+                host.showTips(`命中黄金球 ${golden}：时间 +${TIME_RUSH_GOLDEN_BALL_BONUS_SEC} 秒，额外得分 +${TIME_RUSH_GOLDEN_BALL_BONUS_SCORE}`);
+                pickTimeRushGoldenBall(host);
+            }
         }
 
         const remain = host.all_ball_without_white.filter((v: Node) => v.active).length;
@@ -186,6 +221,7 @@ export function handleModeAfterShot(host: any): boolean {
             host.modeScore += 2;
             host.modeTimerSec = clamp(host.modeTimerSec + TIME_RUSH_CLEAR_BONUS_SEC, 0, TIME_RUSH_MAX_SEC);
             rerackTimeRushBalls(host);
+            pickTimeRushGoldenBall(host);
             host.showTips(`清台奖励：+${TIME_RUSH_CLEAR_BONUS_SEC} 秒，继续冲刺！`);
         }
 
@@ -251,7 +287,9 @@ export function updateModeHud(host: any) {
 
     if (host.currentMode === "timeRush") {
         modeLabel.string = `模式：限时冲刺（剩余 ${Math.max(0, host.modeTimerSec)} 秒）`;
-        progressLabel.string = `目标：${TIME_RUSH_START_SEC}秒内得分达到${TIME_RUSH_GOAL_SCORE}，当前 ${host.modeScore}/${TIME_RUSH_GOAL_SCORE}｜连击 ${streak}`;
+        const golden = String(host.timeRushGoldenBall || "");
+        const eventText = golden ? `｜黄金球 ${golden}号(+${TIME_RUSH_GOLDEN_BALL_BONUS_SEC}秒)` : "";
+        progressLabel.string = `目标：${TIME_RUSH_START_SEC}秒内得分达到${TIME_RUSH_GOAL_SCORE}，当前 ${host.modeScore}/${TIME_RUSH_GOAL_SCORE}｜连击 ${streak}${eventText}`;
         return;
     }
 
