@@ -1,0 +1,12 @@
+{
+  "name": "DymicBilliards",
+  "uuid": "28507f56-3ea3-42f6-a559-d241a14556c0",
+  "creator": {
+    "version": "3.8.6"
+  },
+  "_sourceId": "c4fff02d-f646-45f2-a957-901bcf47a3b4",
+  "_storeId": "a6e9be18a158716510b1f8c7d352af67",
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}
