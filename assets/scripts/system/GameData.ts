@@ -16,6 +16,7 @@ export type PlayerProfile = {
     totalMatches: number;
     totalWins: number;
     winStreak: number;
+    bestWinStreak: number;
     nextMatchPowerBonusPct: number;
     loginStreak: number;
     lastLoginDate: string;
@@ -39,7 +40,9 @@ export type GameResult = {
     bestStreak?: number;
     streakBonusCoin?: number;
     winStreak?: number;
+    bestWinStreak?: number;
     nextMatchPowerBonusPct?: number;
+    streakMilestoneBonusCoin?: number;
 };
 
 export type CoinTxnType = "add" | "spend";
@@ -124,6 +127,11 @@ const CUE_NAME_ALIAS: Record<string, string> = {
 const AVATAR_STYLES = ["ocean", "sunset", "mint", "violet", "amber"];
 const MAX_TX_HISTORY = 120;
 const MAX_LEVEL = 99;
+const STREAK_MILESTONE_REWARD: Record<number, number> = {
+    3: 60,
+    5: 120,
+    8: 240,
+};
 let isCoinSyncing = false;
 
 function getTodayDateKey(date = new Date()) {
@@ -220,6 +228,7 @@ function normalizeProfile(raw: any): PlayerProfile {
         totalMatches: normalizeCoin(raw?.totalMatches, 0),
         totalWins: normalizeCoin(raw?.totalWins, 0),
         winStreak: Math.max(0, normalizeCoin(raw?.winStreak, 0)),
+        bestWinStreak: Math.max(0, normalizeCoin(raw?.bestWinStreak, 0)),
         nextMatchPowerBonusPct: Math.max(0, Math.min(20, normalizeCoin(raw?.nextMatchPowerBonusPct, 0))),
         loginStreak: Math.max(0, normalizeCoin(raw?.loginStreak, 0)),
         lastLoginDate: typeof raw?.lastLoginDate === "string" ? raw.lastLoginDate : "",
@@ -241,6 +250,7 @@ function normalizeProfile(raw: any): PlayerProfile {
     if (profile.totalWins > profile.totalMatches) {
         profile.totalWins = profile.totalMatches;
     }
+    profile.bestWinStreak = Math.max(profile.bestWinStreak || 0, profile.winStreak || 0);
     return profile;
 }
 
@@ -735,10 +745,19 @@ export function settleMatchReward(win: boolean, mode: string, rewardCoin: number
     if (win) {
         profile.winStreak = Math.max(1, (profile.winStreak || 0) + 1);
     } else {
-        profile.winStreak = 0;
+        // 连胜保护：失败不直接清零，而是降1层，保留追击动力。
+        profile.winStreak = Math.max(0, (profile.winStreak || 0) - 1);
     }
 
+    profile.bestWinStreak = Math.max(profile.bestWinStreak || 0, profile.winStreak || 0);
+
     const streak = Math.max(0, profile.winStreak || 0);
+    const milestoneBonusCoin = win ? (STREAK_MILESTONE_REWARD[streak] || 0) : 0;
+    if (milestoneBonusCoin > 0) {
+        addCoin(milestoneBonusCoin, `streak_milestone_${streak}`);
+        profile.coin = loadProfile().coin;
+    }
+
     profile.nextMatchPowerBonusPct = streak >= 5 ? 10 : streak >= 3 ? 5 : 0;
     saveProfile(profile);
 
@@ -751,7 +770,9 @@ export function settleMatchReward(win: boolean, mode: string, rewardCoin: number
         claimableMissionCount: growth.claimableMissionCount,
         growth,
         winStreak: profile.winStreak,
+        bestWinStreak: profile.bestWinStreak,
         nextMatchPowerBonusPct: profile.nextMatchPowerBonusPct,
+        milestoneBonusCoin,
     };
 }
 
@@ -792,7 +813,7 @@ export function flushPendingCoinOps() {
 export function loadResult(): GameResult {
     const raw = sys.localStorage.getItem(RESULT_KEY);
     if (!raw) {
-        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0, winStreak: 0, nextMatchPowerBonusPct: 0 };
+        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0, winStreak: 0, bestWinStreak: 0, nextMatchPowerBonusPct: 0, streakMilestoneBonusCoin: 0 };
     }
     try {
         const data = JSON.parse(raw);
@@ -807,10 +828,12 @@ export function loadResult(): GameResult {
             bestStreak: normalizeCoin(data.bestStreak, 0),
             streakBonusCoin: normalizeCoin(data.streakBonusCoin, 0),
             winStreak: normalizeCoin(data.winStreak, 0),
+            bestWinStreak: normalizeCoin(data.bestWinStreak, 0),
             nextMatchPowerBonusPct: normalizeCoin(data.nextMatchPowerBonusPct, 0),
+            streakMilestoneBonusCoin: normalizeCoin(data.streakMilestoneBonusCoin, 0),
         };
     } catch {
-        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0, winStreak: 0, nextMatchPowerBonusPct: 0 };
+        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0, winStreak: 0, bestWinStreak: 0, nextMatchPowerBonusPct: 0, streakMilestoneBonusCoin: 0 };
     }
 }
 
@@ -826,7 +849,9 @@ export function saveResult(result: GameResult) {
         bestStreak: normalizeCoin(result.bestStreak, 0),
         streakBonusCoin: normalizeCoin(result.streakBonusCoin, 0),
         winStreak: normalizeCoin(result.winStreak, 0),
+        bestWinStreak: normalizeCoin(result.bestWinStreak, 0),
         nextMatchPowerBonusPct: normalizeCoin(result.nextMatchPowerBonusPct, 0),
+        streakMilestoneBonusCoin: normalizeCoin(result.streakMilestoneBonusCoin, 0),
     };
     sys.localStorage.setItem(RESULT_KEY, JSON.stringify(normalized));
 }

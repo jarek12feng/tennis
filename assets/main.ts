@@ -820,10 +820,11 @@ export class main extends Component {
         const streakRet = this.calcStreakBonusCoin(reward);
         const finalReward = reward + streakRet.bonus;
         const settle = settleMatchReward(win, profile.selectedMode || "classic8", finalReward);
+        const milestoneBonus = settle.milestoneBonusCoin || 0;
         saveResult({
             win,
             mode: profile.selectedMode || "classic8",
-            rewardCoin: finalReward,
+            rewardCoin: finalReward + milestoneBonus,
             elapsedSec: 0,
             xpGain: settle.xpGain,
             level: settle.level,
@@ -831,7 +832,9 @@ export class main extends Component {
             bestStreak: streakRet.streak,
             streakBonusCoin: streakRet.bonus,
             winStreak: settle.winStreak || 0,
+            bestWinStreak: settle.bestWinStreak || 0,
             nextMatchPowerBonusPct: settle.nextMatchPowerBonusPct || 0,
+            streakMilestoneBonusCoin: milestoneBonus,
         });
         this.loadSceneSafe("Scene_Result");
     }

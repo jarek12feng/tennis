@@ -586,7 +586,7 @@ function createTopBar(host: any, indexNode: Node) {
     const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -116, 18, 31, 230);
     nameLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     nameLabel.color = new Color(245, 249, 255, 255);
-    const subLabel = createLabel(host, profileCard, "runtime_profile_sub", `Lv.${profile.level}｜${profile.cueName}`, -116, -16, 20, 260);
+    const subLabel = createLabel(host, profileCard, "runtime_profile_sub", `Lv.${profile.level}｜${profile.cueName}｜连胜 ${profile.winStreak || 0}`, -116, -16, 20, 300);
     subLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     subLabel.color = new Color(193, 219, 246, 255);
 
@@ -626,15 +626,16 @@ function createGrowthPanel(host: any, indexNode: Node) {
     const xpLabel = createLabel(host, panel, "runtime_growth_xp_text", `成长进度  Lv.${growth.level} 经验 ${growth.xp}/${growth.xpNeed}`, -388, 24, 21, 390);
     xpLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
 
+    const profile = loadProfile();
     const statsLabel = createLabel(
         host,
         panel,
         "runtime_growth_stats_text",
-        `连签 ${growth.loginStreak} 天｜胜率 ${growth.winRate}%｜可领任务 ${growth.claimableMissionCount}`,
+        `连签 ${growth.loginStreak} 天｜胜率 ${growth.winRate}%｜连胜 ${profile.winStreak || 0}（最高 ${profile.bestWinStreak || 0}）`,
         10,
         22,
         21,
-        420
+        520
     );
     statsLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
 
@@ -1051,15 +1052,18 @@ export function setupResultScene(host: any) {
     }
     if ((result.winStreak || 0) > 0) {
         const chainText = (result.nextMatchPowerBonusPct || 0) > 0
-            ? `连胜 ${result.winStreak} 场｜下一局首杆力度 +${result.nextMatchPowerBonusPct}%`
-            : `连胜 ${result.winStreak} 场｜继续冲击连胜奖励`;
-        createLabel(host, indexNode, "runtime_result_win_streak", chainText, 0, 66, 22, 620);
+            ? `连胜 ${result.winStreak} 场（最高 ${result.bestWinStreak || result.winStreak || 0}）｜下一局首杆力度 +${result.nextMatchPowerBonusPct}%`
+            : `连胜 ${result.winStreak} 场（最高 ${result.bestWinStreak || result.winStreak || 0}）｜继续冲击连胜奖励`;
+        createLabel(host, indexNode, "runtime_result_win_streak", chainText, 0, 72, 22, 640);
     }
-    createLabel(host, indexNode, "runtime_result_xp", `经验 +${result.xpGain || 0}  当前 Lv.${result.level || growth.level}`, 0, 36, 28, 500);
+    if ((result.streakMilestoneBonusCoin || 0) > 0) {
+        createLabel(host, indexNode, "runtime_result_milestone_bonus", `连胜里程碑奖励 +${result.streakMilestoneBonusCoin}`, 0, 44, 24, 520);
+    }
+    createLabel(host, indexNode, "runtime_result_xp", `经验 +${result.xpGain || 0}  当前 Lv.${result.level || growth.level}`, 0, 18, 28, 500);
     if ((result.levelUp || 0) > 0) {
         createLabel(host, indexNode, "runtime_result_levelup", `升级提示：本局提升 ${result.levelUp} 级`, 0, 50, 26, 520);
     }
-    createLabel(host, indexNode, "runtime_result_mission_tip", `今日可领取任务奖励：${growth.claimableMissionCount} 个`, 0, 16, 24, 560);
+    createLabel(host, indexNode, "runtime_result_mission_tip", `今日可领取任务奖励：${growth.claimableMissionCount} 个`, 0, -8, 24, 560);
 
     const adPanel = createPanel(indexNode, "runtime_result_ad", 780, 118, 0, -56, new Color(20, 42, 66, 220), 14, new Color(255, 255, 255, 65));
     createLabel(host, adPanel, "runtime_result_ad_tip", "\u5e7f\u544a\u4f4d\uff1a\u89c2\u770b\u6fc0\u52b1\u89c6\u9891\u53ef\u989d\u5916 +100 \u91d1\u5e01", 0, 16, 28, 740);
