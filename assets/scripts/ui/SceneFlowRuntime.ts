@@ -1,4 +1,4 @@
-﻿import { assetManager, Button, Color, director, Graphics, Label, Mask, Node, NodeEventType, resources, Sprite, SpriteFrame, sys, Texture2D, Tween, tween, UIOpacity, UITransform, Vec2, Vec3 } from "cc";
+﻿import { assetManager, Button, Color, director, Graphics, Label, Mask, Node, NodeEventType, resources, Sprite, SpriteFrame, sys, Texture2D, Tween, tween, UIOpacity, UITransform, Vec2, Vec3, view } from "cc";
 import { addCoin, buyCue, claimDailyLoginReward, claimDailyMission, equipCue, getCueCatalog, getGrowthSnapshot, getModeDisplayName, loadProfile, loadResult, savePlayerIdentity, saveProfile } from "../system/GameData";
 
 type ModeDef = {
@@ -1053,17 +1053,30 @@ export function setupHomeScene(host: any) {
     createTopBar(host, indexNode);
     createGrowthPanel(host, indexNode);
 
+    const visibleH = view.getVisibleSize().y;
+    const compact = visibleH < 700;
+    const topBar = indexNode.getChildByName("runtime_top_bar");
+    if (topBar) {
+        topBar.setScale(compact ? 0.92 : 1, compact ? 0.92 : 1, 1);
+        topBar.setPosition(0, compact ? 256 : 274, 0);
+    }
+    const growthPanel = indexNode.getChildByName("runtime_growth_panel");
+    if (growthPanel) {
+        growthPanel.setScale(compact ? 0.94 : 1, compact ? 0.94 : 1, 1);
+        growthPanel.setPosition(0, compact ? 112 : 126, 0);
+    }
+
     const profile = loadProfile();
     const hasNickname = !!normalizeNicknameInput(profile.nickname || "");
     const titleText = hasNickname ? `欢迎回来，${getDisplayNickname(profile)}` : "欢迎回来";
-    const homeTitle = createLabel(host, indexNode, "runtime_home_title", titleText, 0, 44, 40, 520);
+    const homeTitle = createLabel(host, indexNode, "runtime_home_title", titleText, 0, compact ? 30 : 44, compact ? 36 : 40, 520);
     homeTitle.color = new Color(241, 249, 255, 255);
-    const homeSub = createLabel(host, indexNode, "runtime_home_sub", "选择模式开局，持续成长解锁更强球杆", 0, 12, 20, 540);
+    const homeSub = createLabel(host, indexNode, "runtime_home_sub", "选择模式开局，持续成长解锁更强球杆", 0, compact ? 2 : 12, 20, 540);
     homeSub.color = new Color(200, 223, 245, 255);
 
-    createModeCard(host, indexNode, MODE_DEFS[0], 0, -56, 980, 118);
-    createModeCard(host, indexNode, MODE_DEFS[1], 0, -190, 980, 118);
-    createModeCard(host, indexNode, MODE_DEFS[2], 0, -324, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[0], 0, compact ? -70 : -56, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[1], 0, compact ? -202 : -190, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[2], 0, compact ? -334 : -324, 980, 118);
 
     const profilePrompt = loadProfile();
     if (!profilePrompt.nickname && sys.localStorage.getItem(PROFILE_PROMPT_KEY) !== "1") {
