@@ -592,10 +592,10 @@ function createTopBar(host: any, indexNode: Node) {
         .repeatForever()
         .start();
 
-    createAvatarBadge(host, profileCard, "runtime_profile_avatar", profile, -250, 0, 88);
+    createAvatarBadge(host, profileCard, "runtime_profile_avatar", profile, -264, 0, 88);
     const avatarGlow = new Node("runtime_profile_avatar_glow");
     avatarGlow.setParent(profileCard);
-    avatarGlow.setPosition(-250, 0, 0);
+    avatarGlow.setPosition(-264, 0, 0);
     avatarGlow.addComponent(UITransform).setContentSize(102, 102);
     const avatarGlowG = avatarGlow.addComponent(Graphics);
     avatarGlowG.clear();
@@ -615,7 +615,7 @@ function createTopBar(host: any, indexNode: Node) {
 
     const hasNickname = !!normalizeNicknameInput(profile.nickname || "");
     const displayName = hasNickname ? getDisplayNickname(profile) : "未设置昵称";
-    const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -178, 24, hasNickname ? 34 : 30, 300);
+    const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -106, 24, hasNickname ? 32 : 28, 260);
     nameLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     nameLabel.color = new Color(246, 252, 255, 255);
 
@@ -624,10 +624,10 @@ function createTopBar(host: any, indexNode: Node) {
         profileCard,
         "runtime_profile_sub",
         `Lv.${profile.level}｜${profile.cueName}｜连胜 ${profile.winStreak || 0}（最高 ${profile.bestWinStreak || 0}）`,
-        -178,
-        -18,
-        19,
-        380
+        -104,
+        -24,
+        17,
+        336
     );
     subLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     subLabel.color = new Color(198, 224, 248, 255);
@@ -663,8 +663,8 @@ function createTopBar(host: any, indexNode: Node) {
         .repeatForever()
         .start();
 
-    const editBtnText = profile.nickname ? "编辑资料" : "完善资料";
-    createButton(profileCard, "runtime_profile_edit", editBtnText, 138, 46, 224, 0, () => {
+    const editBtnText = profile.nickname ? "编辑资料" : "去设置";
+    createButton(profileCard, "runtime_profile_edit", editBtnText, 120, 44, 236, 0, () => {
         host.playEffect("btn_press");
         showProfileEditor(host, indexNode);
     });
