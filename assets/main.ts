@@ -17,7 +17,7 @@ const CRIT_FULL_CHANCE = 0.3;             // 婊″姏鏆村嚮姒傜巼 30%
 const CRIT_RANDOM_CHANCE = 0.1;           // 浠绘剰鍔涘害灏忛鏆村嚮 10%
 const BEGINNER_POWER_THRESHOLD = 0.04;    // Assist only for near-zero accidental taps.
 const BEGINNER_POWER_MIN = 0.08;          // Very small boost, still close to weak shot.
-const DISABLE_STREAK_FX = true;           // Hotfix: disable streak VFX to avoid native crash.
+const DISABLE_STREAK_FX = false;          // Re-enabled after renderable-component conflict fix.
 
 @ccclass('main')
 export class main extends Component {
@@ -253,7 +253,10 @@ export class main extends Component {
         const labelTransform = this.streakLabelNode.addComponent(UITransform);
         labelTransform.setContentSize(420, 110);
 
-        const labelGraphics = this.streakLabelNode.addComponent(Graphics);
+        const bgNode = new Node("bg");
+        bgNode.setParent(this.streakLabelNode);
+        bgNode.addComponent(UITransform).setContentSize(420, 110);
+        const labelGraphics = bgNode.addComponent(Graphics);
         labelGraphics.clear();
         labelGraphics.fillColor = new Color(18, 28, 48, 212);
         labelGraphics.roundRect(-210, -55, 420, 110, 24);
@@ -263,7 +266,10 @@ export class main extends Component {
         labelGraphics.roundRect(-210, -55, 420, 110, 24);
         labelGraphics.stroke();
 
-        const label = this.streakLabelNode.addComponent(Label);
+        const textNode = new Node("text");
+        textNode.setParent(this.streakLabelNode);
+        textNode.addComponent(UITransform).setContentSize(400, 90);
+        const label = textNode.addComponent(Label);
         label.string = "";
         label.fontSize = 52;
         label.lineHeight = 60;
@@ -290,8 +296,8 @@ export class main extends Component {
             if (!this.streakLabelNode || !this.streakLabelNode.isValid) return;
 
             const labelNode = this.streakLabelNode;
-            const label = labelNode.getComponent(Label);
-            const bg = labelNode.getComponent(Graphics);
+            const label = labelNode.getChildByName("text")?.getComponent(Label);
+            const bg = labelNode.getChildByName("bg")?.getComponent(Graphics);
             if (!label) return;
 
             const level = Math.max(2, streak);
@@ -389,7 +395,10 @@ export class main extends Component {
         const labelTransform = breakLabelNode.addComponent(UITransform);
         labelTransform.setContentSize(360, 80);
 
-        const bg = breakLabelNode.addComponent(Graphics);
+        const bgNode = new Node("bg");
+        bgNode.setParent(breakLabelNode);
+        bgNode.addComponent(UITransform).setContentSize(360, 80);
+        const bg = bgNode.addComponent(Graphics);
         bg.fillColor = new Color(42, 42, 42, 196);
         bg.roundRect(-180, -40, 360, 80, 18);
         bg.fill();
@@ -398,7 +407,10 @@ export class main extends Component {
         bg.roundRect(-180, -40, 360, 80, 18);
         bg.stroke();
 
-        const label = breakLabelNode.addComponent(Label);
+        const textNode = new Node("text");
+        textNode.setParent(breakLabelNode);
+        textNode.addComponent(UITransform).setContentSize(340, 72);
+        const label = textNode.addComponent(Label);
         label.string = "连击中断!";
         label.fontSize = 38;
         label.lineHeight = 42;
