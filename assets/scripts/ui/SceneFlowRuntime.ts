@@ -577,42 +577,55 @@ function showCueShop(host: any, indexNode: Node, onClose?: () => void) {
 
 function createTopBar(host: any, indexNode: Node) {
     const profile = loadProfile();
-    const bar = createPanel(indexNode, "runtime_top_bar", 1180, 122, 0, 288, new Color(15, 30, 52, 214), 18, new Color(255, 255, 255, 55));
+    const bar = createPanel(indexNode, "runtime_top_bar", 1180, 156, 0, 274, new Color(12, 27, 48, 222), 22, new Color(255, 255, 255, 70));
 
-    const profileCard = createPanel(bar, "runtime_profile_card", 450, 94, -350, 0, new Color(20, 47, 80, 236), 16, new Color(255, 255, 255, 60));
-    createAvatarBadge(host, profileCard, "runtime_profile_avatar", profile, -176, 0, 70);
+    // Personal info hero card (primary focus)
+    const profileCard = createPanel(bar, "runtime_profile_card", 610, 124, -256, 0, new Color(20, 54, 92, 238), 18, new Color(255, 255, 255, 86));
+    createAvatarBadge(host, profileCard, "runtime_profile_avatar", profile, -250, 0, 88);
 
     const displayName = getDisplayNickname(profile);
-    const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -116, 18, 31, 230);
+    const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -178, 24, 36, 320);
     nameLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
-    nameLabel.color = new Color(245, 249, 255, 255);
-    const subLabel = createLabel(host, profileCard, "runtime_profile_sub", `Lv.${profile.level}｜${profile.cueName}｜连胜 ${profile.winStreak || 0}`, -116, -16, 20, 300);
+    nameLabel.color = new Color(246, 252, 255, 255);
+
+    const subLabel = createLabel(
+        host,
+        profileCard,
+        "runtime_profile_sub",
+        `Lv.${profile.level}｜${profile.cueName}｜连胜 ${profile.winStreak || 0}（最高 ${profile.bestWinStreak || 0}）`,
+        -178,
+        -14,
+        21,
+        400
+    );
     subLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
-    subLabel.color = new Color(193, 219, 246, 255);
+    subLabel.color = new Color(198, 224, 248, 255);
 
     const editBtnText = profile.nickname ? "编辑资料" : "完善资料";
-    createButton(profileCard, "runtime_profile_edit", editBtnText, 120, 42, 145, 0, () => {
+    createButton(profileCard, "runtime_profile_edit", editBtnText, 138, 46, 224, 0, () => {
         host.playEffect("btn_press");
         showProfileEditor(host, indexNode);
     });
 
-    createPanel(bar, "runtime_coin_bg", 246, 56, 116, 20, new Color(45, 84, 35, 220), 12, new Color(255, 255, 255, 40));
-    createLabel(host, bar, "runtime_coin_label", `金币 ${profile.coin}`, 116, 20, 26, 220);
+    // Secondary action area (weaker visual weight)
+    createPanel(bar, "runtime_coin_bg", 244, 58, 328, 32, new Color(45, 84, 35, 210), 12, new Color(255, 255, 255, 35));
+    createLabel(host, bar, "runtime_coin_label", `金币 ${profile.coin}`, 328, 32, 27, 220);
 
-    createButton(bar, "runtime_ad_btn", "免费领金币", 162, 44, 328, 20, () => {
+    createButton(bar, "runtime_ad_btn", "免费领金币", 176, 44, 328, -20, () => {
         host.playEffect("btn_press");
         addCoin(100, "home_free_ad_reward");
         setupHomeScene(host);
     });
 
-    createButton(bar, "runtime_shop_btn", "球杆商城", 162, 44, 510, 20, () => {
+    createButton(bar, "runtime_shop_btn", "球杆商城", 176, 44, 524, -20, () => {
         host.playEffect("btn_press");
         sys.localStorage.setItem(SHOP_SCENE_FLAG_KEY, "1");
         safeLoadScene(host, "Scene_ModeSelect");
     });
 
     const completion = profile.nickname ? "资料完整度 100%" : "资料完整度 60%";
-    createLabel(host, bar, "runtime_profile_completion", completion, 346, -24, 20, 360);
+    const completionLabel = createLabel(host, bar, "runtime_profile_completion", completion, 426, 64, 18, 320);
+    completionLabel.color = new Color(182, 209, 233, 255);
 }
 
 function createGrowthPanel(host: any, indexNode: Node) {
@@ -947,15 +960,18 @@ export function setupHomeScene(host: any) {
     createTopBar(host, indexNode);
     createGrowthPanel(host, indexNode);
 
-    createLabel(host, indexNode, "runtime_home_title", "动感桌球", 0, 116, 48, 360);
-    createLabel(host, indexNode, "runtime_home_sub", "选择模式开局，持续成长解锁更强球杆", 0, 84, 21, 500);
-
-    createModeCard(host, indexNode, MODE_DEFS[0], 0, 34, 980, 118);
-    createModeCard(host, indexNode, MODE_DEFS[1], 0, -102, 980, 118);
-    createModeCard(host, indexNode, MODE_DEFS[2], 0, -238, 980, 118);
-
     const profile = loadProfile();
-    if (!profile.nickname && sys.localStorage.getItem(PROFILE_PROMPT_KEY) !== "1") {
+    const homeTitle = createLabel(host, indexNode, "runtime_home_title", `欢迎回来，${getDisplayNickname(profile)}`, 0, 102, 42, 520);
+    homeTitle.color = new Color(241, 249, 255, 255);
+    const homeSub = createLabel(host, indexNode, "runtime_home_sub", "选择模式开局，持续成长解锁更强球杆", 0, 72, 20, 540);
+    homeSub.color = new Color(200, 223, 245, 255);
+
+    createModeCard(host, indexNode, MODE_DEFS[0], 0, 16, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[1], 0, -118, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[2], 0, -252, 980, 118);
+
+    const profilePrompt = loadProfile();
+    if (!profilePrompt.nickname && sys.localStorage.getItem(PROFILE_PROMPT_KEY) !== "1") {
         sys.localStorage.setItem(PROFILE_PROMPT_KEY, "1");
         setTimeout(() => showProfileEditor(host, indexNode), 80);
     }
