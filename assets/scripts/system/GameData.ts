@@ -15,6 +15,8 @@ export type PlayerProfile = {
     xp: number;
     totalMatches: number;
     totalWins: number;
+    winStreak: number;
+    nextMatchPowerBonusPct: number;
     loginStreak: number;
     lastLoginDate: string;
     dailyDate: string;
@@ -36,6 +38,8 @@ export type GameResult = {
     levelUp?: number;
     bestStreak?: number;
     streakBonusCoin?: number;
+    winStreak?: number;
+    nextMatchPowerBonusPct?: number;
 };
 
 export type CoinTxnType = "add" | "spend";
@@ -215,6 +219,8 @@ function normalizeProfile(raw: any): PlayerProfile {
         xp: normalizeCoin(raw?.xp, 0),
         totalMatches: normalizeCoin(raw?.totalMatches, 0),
         totalWins: normalizeCoin(raw?.totalWins, 0),
+        winStreak: Math.max(0, normalizeCoin(raw?.winStreak, 0)),
+        nextMatchPowerBonusPct: Math.max(0, Math.min(20, normalizeCoin(raw?.nextMatchPowerBonusPct, 0))),
         loginStreak: Math.max(0, normalizeCoin(raw?.loginStreak, 0)),
         lastLoginDate: typeof raw?.lastLoginDate === "string" ? raw.lastLoginDate : "",
         dailyDate: typeof raw?.dailyDate === "string" ? raw.dailyDate : todayKey,
@@ -398,6 +404,24 @@ export function getCuePowerMultiplier(cueName: string) {
     
     // 基础倍率 + 每级 2% 加成
     return cueDef.powerMul + (upgradeLevel - 1) * 0.02;
+}
+
+export function getWinStreak() {
+    return Math.max(0, loadProfile().winStreak || 0);
+}
+
+export function getNextMatchPowerBonusPct() {
+    return Math.max(0, Math.min(20, loadProfile().nextMatchPowerBonusPct || 0));
+}
+
+export function consumeNextMatchPowerBonusPct() {
+    const profile = loadProfile();
+    const bonus = Math.max(0, Math.min(20, profile.nextMatchPowerBonusPct || 0));
+    if (bonus > 0) {
+        profile.nextMatchPowerBonusPct = 0;
+        saveProfile(profile);
+    }
+    return bonus;
 }
 
 /** 获取球杆当前等级 */
@@ -707,6 +731,15 @@ export function settleMatchReward(win: boolean, mode: string, rewardCoin: number
     profile.dailyPlayCount += 1;
     if (win) profile.dailyWinCount += 1;
     profile.dailyModePlay[normalizedMode] = normalizeCoin(profile.dailyModePlay[normalizedMode], 0) + 1;
+
+    if (win) {
+        profile.winStreak = Math.max(1, (profile.winStreak || 0) + 1);
+    } else {
+        profile.winStreak = 0;
+    }
+
+    const streak = Math.max(0, profile.winStreak || 0);
+    profile.nextMatchPowerBonusPct = streak >= 5 ? 10 : streak >= 3 ? 5 : 0;
     saveProfile(profile);
 
     const growth = getGrowthSnapshot();
@@ -717,6 +750,8 @@ export function settleMatchReward(win: boolean, mode: string, rewardCoin: number
         levelUp: xpRet.levelUps,
         claimableMissionCount: growth.claimableMissionCount,
         growth,
+        winStreak: profile.winStreak,
+        nextMatchPowerBonusPct: profile.nextMatchPowerBonusPct,
     };
 }
 
@@ -757,7 +792,7 @@ export function flushPendingCoinOps() {
 export function loadResult(): GameResult {
     const raw = sys.localStorage.getItem(RESULT_KEY);
     if (!raw) {
-        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0 };
+        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0, winStreak: 0, nextMatchPowerBonusPct: 0 };
     }
     try {
         const data = JSON.parse(raw);
@@ -771,9 +806,11 @@ export function loadResult(): GameResult {
             levelUp: normalizeCoin(data.levelUp, 0),
             bestStreak: normalizeCoin(data.bestStreak, 0),
             streakBonusCoin: normalizeCoin(data.streakBonusCoin, 0),
+            winStreak: normalizeCoin(data.winStreak, 0),
+            nextMatchPowerBonusPct: normalizeCoin(data.nextMatchPowerBonusPct, 0),
         };
     } catch {
-        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0 };
+        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0, winStreak: 0, nextMatchPowerBonusPct: 0 };
     }
 }
 
@@ -788,6 +825,8 @@ export function saveResult(result: GameResult) {
         levelUp: normalizeCoin(result.levelUp, 0),
         bestStreak: normalizeCoin(result.bestStreak, 0),
         streakBonusCoin: normalizeCoin(result.streakBonusCoin, 0),
+        winStreak: normalizeCoin(result.winStreak, 0),
+        nextMatchPowerBonusPct: normalizeCoin(result.nextMatchPowerBonusPct, 0),
     };
     sys.localStorage.setItem(RESULT_KEY, JSON.stringify(normalized));
 }

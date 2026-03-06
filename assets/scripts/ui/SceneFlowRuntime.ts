@@ -1047,9 +1047,15 @@ export function setupResultScene(host: any) {
     createLabel(host, indexNode, "runtime_result_mode", `\u6a21\u5f0f\uff1a${getModeDisplayName(result.mode)}`, 0, 166, 30, 500);
     createLabel(host, indexNode, "runtime_result_reward", `\u5956\u52b1\u91d1\u5e01 +${result.rewardCoin}`, 0, 124, 30, 500);
     if ((result.streakBonusCoin || 0) > 0) {
-        createLabel(host, indexNode, "runtime_result_streak_bonus", `连击奖励 +${result.streakBonusCoin}（最高连击 x${result.bestStreak || 0}）`, 0, 92, 24, 540);
+        createLabel(host, indexNode, "runtime_result_streak_bonus", `连击奖励 +${result.streakBonusCoin}（最高连击 x${result.bestStreak || 0}）`, 0, 96, 24, 540);
     }
-    createLabel(host, indexNode, "runtime_result_xp", `经验 +${result.xpGain || 0}  当前 Lv.${result.level || growth.level}`, 0, 56, 28, 500);
+    if ((result.winStreak || 0) > 0) {
+        const chainText = (result.nextMatchPowerBonusPct || 0) > 0
+            ? `连胜 ${result.winStreak} 场｜下一局首杆力度 +${result.nextMatchPowerBonusPct}%`
+            : `连胜 ${result.winStreak} 场｜继续冲击连胜奖励`;
+        createLabel(host, indexNode, "runtime_result_win_streak", chainText, 0, 66, 22, 620);
+    }
+    createLabel(host, indexNode, "runtime_result_xp", `经验 +${result.xpGain || 0}  当前 Lv.${result.level || growth.level}`, 0, 36, 28, 500);
     if ((result.levelUp || 0) > 0) {
         createLabel(host, indexNode, "runtime_result_levelup", `升级提示：本局提升 ${result.levelUp} 级`, 0, 50, 26, 520);
     }
@@ -1064,11 +1070,14 @@ export function setupResultScene(host: any) {
         setupResultScene(host);
     });
 
-    createButton(indexNode, "runtime_btn_result_again", "再来一局", 240, 66, -150, -184, () => {
+    const againText = (result.nextMatchPowerBonusPct || 0) > 0
+        ? `再来一局（首杆+${result.nextMatchPowerBonusPct}%）`
+        : "再来一局";
+    createButton(indexNode, "runtime_btn_result_again", againText, 320, 66, -110, -184, () => {
         host.playEffect("btn_press");
         safeLoadScene(host, "Scene_Gameplay");
     });
-    createButton(indexNode, "runtime_btn_result_home", "返回大厅", 240, 66, 150, -184, () => {
+    createButton(indexNode, "runtime_btn_result_home", "返回大厅", 240, 66, 220, -184, () => {
         host.playEffect("btn_press");
         safeLoadScene(host, "Scene_Home");
     });

@@ -1,5 +1,5 @@
 ﻿import { _decorator, AudioSource, Button, CircleCollider2D, Collider2D, Color, Component, Contact2DType, director, Graphics, Intersection2D, Label, macro, Node, NodeEventType, RigidBody2D, Sprite, sys, tween, Tween, UITransform, Vec2, Vec3 } from 'cc';
-import { flushPendingCoinOps, getCuePowerMultiplier, loadProfile, saveResult, settleMatchReward } from './scripts/system/GameData';
+import { consumeNextMatchPowerBonusPct, flushPendingCoinOps, getCuePowerMultiplier, loadProfile, saveResult, settleMatchReward } from './scripts/system/GameData';
 import { applyModePreset as applyModePresetImpl, endModeBattle as endModeBattleImpl, handleModeAfterShot as handleModeAfterShotImpl, setBallPosition as setBallPositionImpl, startModeTimer as startModeTimerImpl, stopModeTimer as stopModeTimerImpl, updateModeHud as updateModeHudImpl } from './scripts/gameplay/ModeRuntime';
 import { bindShotInput as bindShotInputImpl, calcPower as calcPowerImpl, refreshAimGuide as refreshAimGuideImpl, resetPowerAfterShot as resetPowerAfterShotImpl } from './scripts/gameplay/ShotInputRuntime';
 import { aiHit as aiHitImpl, checkCanChangeTurn as checkCanChangeTurnImpl, getBlockBall as getBlockBallImpl, getTargetBalls as getTargetBallsImpl } from './scripts/gameplay/TurnEngine';
@@ -149,7 +149,13 @@ export class main extends Component {
         this.power_btn_node = this.node.getChildByPath("play/power");
         this.applyModePreset();
         const profile = loadProfile();
-        this.power = Math.round(760 * getCuePowerMultiplier(profile.cueName));
+        const nextMatchPowerBonusPct = consumeNextMatchPowerBonusPct();
+        this.power = Math.round(760 * getCuePowerMultiplier(profile.cueName) * (1 + nextMatchPowerBonusPct / 100));
+        if (nextMatchPowerBonusPct > 0) {
+            this.scheduleOnce(() => {
+                this.showTips(`连胜激励生效：本局首杆力度 +${nextMatchPowerBonusPct}%`);
+            }, 0.2);
+        }
         // 闃舵1锛氭柊鎵嬫ā寮?- 浠庢湰鍦板瓨鍌ㄨ鍙?
         const stored = sys.localStorage.getItem("beginner_mode");
         this.beginnerMode = stored === "1" || stored === "true";
@@ -824,6 +830,8 @@ export class main extends Component {
             levelUp: settle.levelUp,
             bestStreak: streakRet.streak,
             streakBonusCoin: streakRet.bonus,
+            winStreak: settle.winStreak || 0,
+            nextMatchPowerBonusPct: settle.nextMatchPowerBonusPct || 0,
         });
         this.loadSceneSafe("Scene_Result");
     }
