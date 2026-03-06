@@ -114,6 +114,20 @@ export class main extends Component {
         }
 
         // 鍒濆鍖栨垚鍔熶笌澶辫触寮规鐨勮繑鍥為椤垫寜閽?
+        const succeedTitle = this.node.getChildByPath("play/succeed_modal/modal/title")?.getComponent(Label);
+        const succeedBody = this.node.getChildByPath("play/succeed_modal/modal/Label")?.getComponent(Label);
+        const succeedBtnLabel = this.node.getChildByPath("play/succeed_modal/modal/common_btn/Label")?.getComponent(Label);
+        this.setReadableLabel(succeedTitle, "本局胜利");
+        this.setReadableLabel(succeedBody, "漂亮，继续保持手感！");
+        this.setReadableLabel(succeedBtnLabel, "进入结算");
+
+        const failTitle = this.node.getChildByPath("play/failed_modal/modal/title")?.getComponent(Label);
+        const failBody = this.node.getChildByPath("play/failed_modal/modal/Label")?.getComponent(Label);
+        const failBtnLabel = this.node.getChildByPath("play/failed_modal/modal/common_btn/Label")?.getComponent(Label);
+        this.setReadableLabel(failTitle, "本局结束");
+        this.setReadableLabel(failBody, "差一点，再来一局。 ");
+        this.setReadableLabel(failBtnLabel, "进入结算");
+
         const succeedBtn = this.node.getChildByPath("play/succeed_modal/modal/common_btn");
         if (succeedBtn) {
             succeedBtn.on(Button.EventType.CLICK, () => {
@@ -604,17 +618,25 @@ export class main extends Component {
                             || (!is_normal_finished && this.is_ai_turn)
                         ) {
                             this.node.getChildByPath("play/succeed_modal").active = true;
+                            const winTitle = this.node.getChildByPath("play/succeed_modal/modal/title")?.getComponent(Label);
                             const winLabel = this.node.getChildByPath("play/succeed_modal/modal/Label")?.getComponent(Label);
+                            const winBtn = this.node.getChildByPath("play/succeed_modal/modal/common_btn/Label")?.getComponent(Label);
+                            this.setReadableLabel(winTitle, "本局胜利");
                             this.setReadableLabel(winLabel, TIPS_WIN[Math.floor(Math.random() * TIPS_WIN.length)]);
+                            this.setReadableLabel(winBtn, "进入结算");
                             this.playEffect("success")
                             this.is_game_over = true;
                         } else {
                             this.node.getChildByPath("play/failed_modal").active = true;
+                            const failTitle = this.node.getChildByPath("play/failed_modal/modal/title")?.getComponent(Label);
                             const failLabel = this.node.getChildByPath("play/failed_modal/modal/Label")?.getComponent(Label);
+                            const failBtn = this.node.getChildByPath("play/failed_modal/modal/common_btn/Label")?.getComponent(Label);
+                            this.setReadableLabel(failTitle, "本局结束");
                             if (failLabel) {
                                 const tips = is_normal_finished ? TIPS_LOSE : TIPS_BLACK8_EARLY;
                                 this.setReadableLabel(failLabel, tips[Math.floor(Math.random() * tips.length)]);
                             }
+                            this.setReadableLabel(failBtn, "进入结算");
                             this.playEffect("fail")
                             this.is_game_over = true;
 

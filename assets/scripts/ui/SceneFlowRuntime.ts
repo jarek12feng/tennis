@@ -11,6 +11,8 @@ type ModeDef = {
 };
 
 const SHOP_SCENE_FLAG_KEY = "open_shop_scene";
+const FREE_COIN_LAST_CLAIM_KEY = "home_free_coin_last_claim_at";
+const FREE_COIN_COOLDOWN_MS = 3 * 60 * 60 * 1000;
 
 const MODE_DEFS: ModeDef[] = [
     {
@@ -675,9 +677,23 @@ function createTopBar(host: any, indexNode: Node) {
     createPanel(bar, "runtime_coin_bg", 244, 58, 328, 32, new Color(45, 84, 35, 210), 12, new Color(255, 255, 255, 35));
     createLabel(host, bar, "runtime_coin_label", `金币 ${profile.coin}`, 328, 32, 27, 220);
 
-    createButton(bar, "runtime_ad_btn", "免费领金币", 176, 44, 328, -20, () => {
+    const now = Date.now();
+    const lastClaimAt = Number(sys.localStorage.getItem(FREE_COIN_LAST_CLAIM_KEY) || 0);
+    const remainMs = Math.max(0, FREE_COIN_COOLDOWN_MS - (now - lastClaimAt));
+    const remainMin = Math.ceil(remainMs / 60000);
+    const adBtnText = remainMs > 0 ? `免费领金币(${remainMin}分)` : "免费领金币";
+    createButton(bar, "runtime_ad_btn", adBtnText, 176, 44, 328, -20, () => {
         host.playEffect("btn_press");
+        const nowTick = Date.now();
+        const last = Number(sys.localStorage.getItem(FREE_COIN_LAST_CLAIM_KEY) || 0);
+        const remain = Math.max(0, FREE_COIN_COOLDOWN_MS - (nowTick - last));
+        if (remain > 0) {
+            const mins = Math.ceil(remain / 60000);
+            host.showTips(`冷却中，请 ${mins} 分钟后再领`);
+            return;
+        }
         addCoin(100, "home_free_ad_reward");
+        sys.localStorage.setItem(FREE_COIN_LAST_CLAIM_KEY, `${nowTick}`);
         setupHomeScene(host);
     });
 
