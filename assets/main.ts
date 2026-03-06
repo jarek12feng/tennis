@@ -17,6 +17,7 @@ const CRIT_FULL_CHANCE = 0.3;             // 婊″姏鏆村嚮姒傜巼 30%
 const CRIT_RANDOM_CHANCE = 0.1;           // 浠绘剰鍔涘害灏忛鏆村嚮 10%
 const BEGINNER_POWER_THRESHOLD = 0.04;    // Assist only for near-zero accidental taps.
 const BEGINNER_POWER_MIN = 0.08;          // Very small boost, still close to weak shot.
+const DISABLE_STREAK_FX = true;           // Hotfix: disable streak VFX to avoid native crash.
 
 @ccclass('main')
 export class main extends Component {
@@ -280,6 +281,7 @@ export class main extends Component {
 
     // 播放连击特效（短时动画：弹出 -> 上浮 -> 消失）
     playStreakEffect(streak: number) {
+        if (DISABLE_STREAK_FX) return;
         try {
             if (streak < 2) {
                 this.hideStreakEffect();
@@ -374,6 +376,7 @@ export class main extends Component {
 
     // 播放连击中断惋惜音效
     playStreakBreakEffect() {
+        if (DISABLE_STREAK_FX) return;
         this.playEffect("ball_collide");
         this.hideStreakEffect();
 
