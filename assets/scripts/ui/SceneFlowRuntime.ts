@@ -1,4 +1,4 @@
-﻿import { assetManager, Button, Color, director, Graphics, Label, Mask, Node, NodeEventType, resources, Sprite, SpriteFrame, sys, Texture2D, Tween, tween, UITransform, Vec2, Vec3 } from "cc";
+﻿import { assetManager, Button, Color, director, Graphics, Label, Mask, Node, NodeEventType, resources, Sprite, SpriteFrame, sys, Texture2D, Tween, tween, UIOpacity, UITransform, Vec2, Vec3 } from "cc";
 import { addCoin, buyCue, claimDailyLoginReward, claimDailyMission, equipCue, getCueCatalog, getGrowthSnapshot, getModeDisplayName, loadProfile, loadResult, savePlayerIdentity, saveProfile } from "../system/GameData";
 
 type ModeDef = {
@@ -581,7 +581,36 @@ function createTopBar(host: any, indexNode: Node) {
 
     // Personal info hero card (primary focus)
     const profileCard = createPanel(bar, "runtime_profile_card", 610, 124, -256, 0, new Color(20, 54, 92, 238), 18, new Color(255, 255, 255, 86));
+    // Soft breathing highlight on profile hero card.
+    Tween.stopAllByTarget(profileCard);
+    profileCard.setScale(1, 1, 1);
+    tween(profileCard)
+        .to(1.8, { scale: new Vec3(1.012, 1.012, 1) })
+        .to(1.8, { scale: new Vec3(1, 1, 1) })
+        .union()
+        .repeatForever()
+        .start();
+
     createAvatarBadge(host, profileCard, "runtime_profile_avatar", profile, -250, 0, 88);
+    const avatarGlow = new Node("runtime_profile_avatar_glow");
+    avatarGlow.setParent(profileCard);
+    avatarGlow.setPosition(-250, 0, 0);
+    avatarGlow.addComponent(UITransform).setContentSize(102, 102);
+    const avatarGlowG = avatarGlow.addComponent(Graphics);
+    avatarGlowG.clear();
+    avatarGlowG.lineWidth = 4;
+    avatarGlowG.strokeColor = new Color(255, 233, 148, 220);
+    avatarGlowG.circle(0, 0, 47);
+    avatarGlowG.stroke();
+    const avatarGlowOpacity = avatarGlow.addComponent(UIOpacity);
+    avatarGlowOpacity.opacity = 130;
+    Tween.stopAllByTarget(avatarGlowOpacity);
+    tween(avatarGlowOpacity)
+        .to(1.1, { opacity: 250 })
+        .to(1.1, { opacity: 120 })
+        .union()
+        .repeatForever()
+        .start();
 
     const displayName = getDisplayNickname(profile);
     const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -178, 24, 36, 320);
@@ -706,6 +735,11 @@ function createQuickEntryRow(host: any, indexNode: Node) {
 
 function createModeCard(host: any, parent: Node, mode: ModeDef, x: number, y: number, w: number, h: number) {
     const card = createPanel(parent, `runtime_mode_card_${mode.key}`, w, h, x, y, mode.color, 20, new Color(255, 255, 255, 225));
+    const introOpacity = card.getComponent(UIOpacity) || card.addComponent(UIOpacity);
+    introOpacity.opacity = 0;
+    card.setPosition(x, y - 18, 0);
+    tween(introOpacity).to(0.28, { opacity: 255 }).start();
+    tween(card).to(0.28, { position: new Vec3(x, y, 0) }).start();
 
     const thumbW = 232;
     const thumbH = h - 20;
@@ -730,7 +764,23 @@ function createModeCard(host: any, parent: Node, mode: ModeDef, x: number, y: nu
     const reward = createPanel(card, `runtime_mode_reward_${mode.key}`, 150, 36, w / 2 - 112, -h / 2 + 26, new Color(15, 30, 52, 190), 12);
     createLabel(host, reward, `runtime_mode_reward_text_${mode.key}`, mode.rewardHint, 0, 0, 20, 136);
 
-    card.addComponent(Button).transition = Button.Transition.SCALE;
+    const cardBtn = card.addComponent(Button);
+    cardBtn.transition = Button.Transition.SCALE;
+    cardBtn.duration = 0.1;
+
+    const pressScale = new Vec3(0.985, 0.985, 1);
+    const normalScale = new Vec3(1, 1, 1);
+    card.on(NodeEventType.TOUCH_START, () => {
+        Tween.stopAllByTarget(card);
+        tween(card).to(0.08, { scale: pressScale }).start();
+    });
+    const restoreCardScale = () => {
+        Tween.stopAllByTarget(card);
+        tween(card).to(0.1, { scale: normalScale }).start();
+    };
+    card.on(NodeEventType.TOUCH_END, restoreCardScale);
+    card.on(NodeEventType.TOUCH_CANCEL, restoreCardScale);
+
     card.on(Button.EventType.CLICK, () => {
         const profile = loadProfile();
         profile.selectedMode = mode.key;
