@@ -280,56 +280,63 @@ export class main extends Component {
 
     // 播放连击特效（短时动画：弹出 -> 上浮 -> 消失）
     playStreakEffect(streak: number) {
-        if (streak < 2) {
+        try {
+            if (streak < 2) {
+                this.hideStreakEffect();
+                return;
+            }
+            if (!this.streakLabelNode || !this.streakLabelNode.isValid) return;
+
+            const labelNode = this.streakLabelNode;
+            const label = labelNode.getComponent(Label);
+            const bg = labelNode.getComponent(Graphics);
+            if (!label) return;
+
+            const level = Math.max(2, streak);
+            const colorSet = level >= 6
+                ? { fill: new Color(73, 21, 18, 224), stroke: new Color(255, 135, 78, 245), text: new Color(255, 238, 192, 255) }
+                : level >= 4
+                    ? { fill: new Color(20, 40, 66, 220), stroke: new Color(123, 204, 255, 245), text: new Color(230, 246, 255, 255) }
+                    : { fill: new Color(24, 44, 30, 216), stroke: new Color(138, 238, 164, 238), text: new Color(233, 255, 240, 255) };
+
+            if (bg) {
+                bg.clear();
+                bg.fillColor = colorSet.fill;
+                bg.roundRect(-210, -55, 420, 110, 24);
+                bg.fill();
+                bg.strokeColor = colorSet.stroke;
+                bg.lineWidth = 4;
+                bg.roundRect(-210, -55, 420, 110, 24);
+                bg.stroke();
+            }
+
+            label.string = `连击 x${level}`;
+            label.color = colorSet.text;
+
+            this.streakFxVersion += 1;
+            const currentFx = this.streakFxVersion;
+            Tween.stopAllByTarget(labelNode);
+
+            labelNode.active = true;
+            labelNode.setPosition(0, 36, 30);
+            labelNode.setScale(0.78, 0.78, 1);
+
+            tween(labelNode)
+                .to(0.13, { scale: new Vec3(1.08, 1.08, 1), position: new Vec3(0, 58, 30) })
+                .to(0.16, { scale: new Vec3(0.98, 0.98, 1), position: new Vec3(0, 64, 30) })
+                .to(0.44, { scale: new Vec3(0.92, 0.92, 1), position: new Vec3(0, 84, 30) })
+                .call(() => {
+                    if (currentFx !== this.streakFxVersion) return;
+                    labelNode.active = false;
+                })
+                .start();
+
+            if (level >= 4) {
+                this.triggerScreenShake();
+            }
+        } catch (err) {
+            console.error("[streak] playStreakEffect failed", err);
             this.hideStreakEffect();
-            return;
-        }
-        if (!this.streakLabelNode || !this.streakLabelNode.isValid) return;
-
-        const labelNode = this.streakLabelNode;
-        const label = labelNode.getComponent(Label);
-        const bg = labelNode.getComponent(Graphics);
-        if (!label || !bg) return;
-
-        const level = Math.max(2, streak);
-        const colorSet = level >= 6
-            ? { fill: new Color(73, 21, 18, 224), stroke: new Color(255, 135, 78, 245), text: new Color(255, 238, 192, 255) }
-            : level >= 4
-                ? { fill: new Color(20, 40, 66, 220), stroke: new Color(123, 204, 255, 245), text: new Color(230, 246, 255, 255) }
-                : { fill: new Color(24, 44, 30, 216), stroke: new Color(138, 238, 164, 238), text: new Color(233, 255, 240, 255) };
-
-        bg.clear();
-        bg.fillColor = colorSet.fill;
-        bg.roundRect(-210, -55, 420, 110, 24);
-        bg.fill();
-        bg.strokeColor = colorSet.stroke;
-        bg.lineWidth = 4;
-        bg.roundRect(-210, -55, 420, 110, 24);
-        bg.stroke();
-
-        label.string = `连击 x${level}`;
-        label.color = colorSet.text;
-
-        this.streakFxVersion += 1;
-        const currentFx = this.streakFxVersion;
-        Tween.stopAllByTarget(labelNode);
-
-        labelNode.active = true;
-        labelNode.setPosition(0, 36, 30);
-        labelNode.setScale(0.78, 0.78, 1);
-
-        tween(labelNode)
-            .to(0.13, { scale: new Vec3(1.08, 1.08, 1), position: new Vec3(0, 58, 30) })
-            .to(0.16, { scale: new Vec3(0.98, 0.98, 1), position: new Vec3(0, 64, 30) })
-            .to(0.44, { scale: new Vec3(0.92, 0.92, 1), position: new Vec3(0, 84, 30) })
-            .call(() => {
-                if (currentFx !== this.streakFxVersion) return;
-                labelNode.active = false;
-            })
-            .start();
-
-        if (level >= 4) {
-            this.triggerScreenShake();
         }
     }
 

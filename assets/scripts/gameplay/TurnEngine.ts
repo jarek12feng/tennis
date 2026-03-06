@@ -93,7 +93,11 @@ export function checkCanChangeTurn(host: any) {
             host.showTips(streak >= 2 ? `连进 ${streak} 球，手感火热！` : randTip(TIPS_CONTINUE));
             // 连击特效触发
             if (typeof host.playStreakEffect === "function") {
-                host.playStreakEffect(streak);
+                try {
+                    host.playStreakEffect(streak);
+                } catch (err) {
+                    console.error("[streak] playStreakEffect call failed", err);
+                }
             }
         }
         if (typeof host.updateModeHud === "function") host.updateModeHud();
@@ -152,7 +156,11 @@ export function checkCanChangeTurn(host: any) {
         const streak = addPlayerStreak(host, targetBalls.length);
         host.showTips(streak >= 2 ? `连击 x${streak}，继续进攻！` : randTip(TIPS_CONTINUE));
         if (typeof host.playStreakEffect === "function") {
-            host.playStreakEffect(streak);
+            try {
+                host.playStreakEffect(streak);
+            } catch (err) {
+                console.error("[streak] playStreakEffect call failed", err);
+            }
         }
         return;
     }
