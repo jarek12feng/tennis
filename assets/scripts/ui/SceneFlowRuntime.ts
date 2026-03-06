@@ -448,6 +448,7 @@ function showProfileEditor(host: any, indexNode: Node) {
 
 function createButton(parent: Node, name: string, text: string, w: number, h: number, x: number, y: number, onClick: () => void): Node {
     const btnNode = createPanel(parent, name, w, h, x, y, new Color(27, 83, 142, 240), 16, new Color(255, 255, 255, 220));
+    const basePos = new Vec3(x, y, 0);
     const btn = btnNode.addComponent(Button);
     btn.transition = Button.Transition.SCALE;
     btn.duration = 0.08;
@@ -471,15 +472,15 @@ function createButton(parent: Node, name: string, text: string, w: number, h: nu
     label.shadowOffset = new Vec2(0, -1);
     label.shadowBlur = 0;
 
-    const pressScale = new Vec3(0.96, 0.96, 1);
+    const pressScale = new Vec3(0.965, 0.965, 1);
     const normalScale = new Vec3(1, 1, 1);
     btnNode.on(NodeEventType.TOUCH_START, () => {
         Tween.stopAllByTarget(btnNode);
-        tween(btnNode).to(0.06, { scale: pressScale }).start();
+        tween(btnNode).to(0.08, { scale: pressScale, position: new Vec3(basePos.x, basePos.y - 2, 0) }).start();
     });
     const backNormal = () => {
         Tween.stopAllByTarget(btnNode);
-        tween(btnNode).to(0.08, { scale: normalScale }).start();
+        tween(btnNode).to(0.12, { scale: normalScale, position: basePos.clone() }).start();
     };
     btnNode.on(NodeEventType.TOUCH_END, backNormal);
     btnNode.on(NodeEventType.TOUCH_CANCEL, backNormal);
@@ -630,6 +631,37 @@ function createTopBar(host: any, indexNode: Node) {
     subLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     subLabel.color = new Color(198, 224, 248, 255);
 
+    const scanLight = new Node("runtime_profile_scan_light");
+    scanLight.setParent(profileCard);
+    scanLight.addComponent(UITransform).setContentSize(130, 124);
+    scanLight.setPosition(-350, 0, 0);
+    const scanLightG = scanLight.addComponent(Graphics);
+    scanLightG.clear();
+    scanLightG.fillColor = new Color(255, 255, 255, 36);
+    scanLightG.roundRect(-65, -62, 130, 124, 14);
+    scanLightG.fill();
+    const scanOpacity = scanLight.addComponent(UIOpacity);
+    scanOpacity.opacity = 0;
+    tween(scanLight)
+        .delay(0.6)
+        .to(1.1, { position: new Vec3(350, 0, 0) })
+        .call(() => {
+            scanLight.setPosition(-350, 0, 0);
+            scanOpacity.opacity = 0;
+        })
+        .delay(6.5)
+        .union()
+        .repeatForever()
+        .start();
+    tween(scanOpacity)
+        .delay(0.6)
+        .to(0.3, { opacity: 180 })
+        .to(0.8, { opacity: 0 })
+        .delay(6.5)
+        .union()
+        .repeatForever()
+        .start();
+
     const editBtnText = profile.nickname ? "编辑资料" : "完善资料";
     createButton(profileCard, "runtime_profile_edit", editBtnText, 138, 46, 224, 0, () => {
         host.playEffect("btn_press");
@@ -734,6 +766,16 @@ function createQuickEntryRow(host: any, indexNode: Node) {
 }
 
 function createModeCard(host: any, parent: Node, mode: ModeDef, x: number, y: number, w: number, h: number) {
+    const shadow = createPanel(parent, `runtime_mode_card_shadow_${mode.key}`, w + 10, h + 10, x, y - 6, new Color(4, 10, 18, 92), 22);
+    const shadowOpacity = shadow.getComponent(UIOpacity) || shadow.addComponent(UIOpacity);
+    shadowOpacity.opacity = 88;
+    tween(shadowOpacity)
+        .to(1.6, { opacity: 120 })
+        .to(1.6, { opacity: 80 })
+        .union()
+        .repeatForever()
+        .start();
+
     const card = createPanel(parent, `runtime_mode_card_${mode.key}`, w, h, x, y, mode.color, 20, new Color(255, 255, 255, 225));
     const introOpacity = card.getComponent(UIOpacity) || card.addComponent(UIOpacity);
     introOpacity.opacity = 0;
