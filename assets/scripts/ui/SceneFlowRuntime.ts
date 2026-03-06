@@ -613,8 +613,9 @@ function createTopBar(host: any, indexNode: Node) {
         .repeatForever()
         .start();
 
-    const displayName = getDisplayNickname(profile);
-    const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -178, 24, 36, 320);
+    const hasNickname = !!normalizeNicknameInput(profile.nickname || "");
+    const displayName = hasNickname ? getDisplayNickname(profile) : "未设置昵称";
+    const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -178, 24, hasNickname ? 34 : 30, 300);
     nameLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     nameLabel.color = new Color(246, 252, 255, 255);
 
@@ -624,9 +625,9 @@ function createTopBar(host: any, indexNode: Node) {
         "runtime_profile_sub",
         `Lv.${profile.level}｜${profile.cueName}｜连胜 ${profile.winStreak || 0}（最高 ${profile.bestWinStreak || 0}）`,
         -178,
-        -14,
-        21,
-        400
+        -18,
+        19,
+        380
     );
     subLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     subLabel.color = new Color(198, 224, 248, 255);
@@ -691,7 +692,7 @@ function createTopBar(host: any, indexNode: Node) {
 
 function createGrowthPanel(host: any, indexNode: Node) {
     const growth = getGrowthSnapshot();
-    const panel = createPanel(indexNode, "runtime_growth_panel", 1180, 104, 0, 188, new Color(18, 40, 67, 220), 14, new Color(255, 255, 255, 50));
+    const panel = createPanel(indexNode, "runtime_growth_panel", 1180, 104, 0, 126, new Color(18, 40, 67, 220), 14, new Color(255, 255, 255, 50));
 
     const xpBarWidth = 362;
     const xpBarBg = createPanel(panel, "runtime_growth_xp_bg", xpBarWidth, 22, -388, -8, new Color(10, 20, 34, 220), 10, new Color(255, 255, 255, 50));
@@ -1053,14 +1054,16 @@ export function setupHomeScene(host: any) {
     createGrowthPanel(host, indexNode);
 
     const profile = loadProfile();
-    const homeTitle = createLabel(host, indexNode, "runtime_home_title", `欢迎回来，${getDisplayNickname(profile)}`, 0, 102, 42, 520);
+    const hasNickname = !!normalizeNicknameInput(profile.nickname || "");
+    const titleText = hasNickname ? `欢迎回来，${getDisplayNickname(profile)}` : "欢迎回来";
+    const homeTitle = createLabel(host, indexNode, "runtime_home_title", titleText, 0, 44, 40, 520);
     homeTitle.color = new Color(241, 249, 255, 255);
-    const homeSub = createLabel(host, indexNode, "runtime_home_sub", "选择模式开局，持续成长解锁更强球杆", 0, 72, 20, 540);
+    const homeSub = createLabel(host, indexNode, "runtime_home_sub", "选择模式开局，持续成长解锁更强球杆", 0, 12, 20, 540);
     homeSub.color = new Color(200, 223, 245, 255);
 
-    createModeCard(host, indexNode, MODE_DEFS[0], 0, 16, 980, 118);
-    createModeCard(host, indexNode, MODE_DEFS[1], 0, -118, 980, 118);
-    createModeCard(host, indexNode, MODE_DEFS[2], 0, -252, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[0], 0, -56, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[1], 0, -190, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[2], 0, -324, 980, 118);
 
     const profilePrompt = loadProfile();
     if (!profilePrompt.nickname && sys.localStorage.getItem(PROFILE_PROMPT_KEY) !== "1") {
