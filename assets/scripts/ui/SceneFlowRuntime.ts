@@ -384,9 +384,9 @@ function showProfileEditor(host: any, indexNode: Node) {
     mg.fill();
     mask.on(NodeEventType.TOUCH_START, () => true);
 
-    const panel = createPanel(indexNode, PROFILE_MODAL_PANEL, 560, 372, 0, 12, new Color(11, 25, 43, 248), 18, new Color(255, 255, 255, 70));
-    createLabel(host, panel, "runtime_profile_editor_title", "完善个人资料", 0, 146, 38, 300);
-    createLabel(host, panel, "runtime_profile_editor_tip", "昵称用于排行榜展示，可随时修改", 0, 108, 20, 420);
+    const panel = createPanel(indexNode, PROFILE_MODAL_PANEL, 640, 430, 0, 10, new Color(11, 25, 43, 248), 18, new Color(255, 255, 255, 70));
+    createLabel(host, panel, "runtime_profile_editor_title", "完善个人资料", 0, 172, 38, 320);
+    createLabel(host, panel, "runtime_profile_editor_tip", "昵称用于排行榜展示，可随时修改", 0, 134, 20, 440);
 
     let avatarPreview: Node | null = null;
     const drawPreview = () => {
@@ -396,44 +396,46 @@ function showProfileEditor(host: any, indexNode: Node) {
             panel,
             "runtime_profile_editor_avatar",
             { nickname: draftName, avatarStyle: AVATAR_STYLES[styleIndex] },
-            -188,
-            12,
-            90
+            -220,
+            34,
+            92
         );
     };
     drawPreview();
 
-    const nicknameLabel = createLabel(host, panel, "runtime_profile_editor_name", draftName || "未设置昵称", 28, 24, 34, 320);
+    const nicknameLabel = createLabel(host, panel, "runtime_profile_editor_name", `昵称：${draftName || "未设置"}`, 48, 56, 30, 320);
     nicknameLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
-    const styleLabel = createLabel(host, panel, "runtime_profile_editor_style", `头像风格：${AVATAR_STYLE_LABEL[AVATAR_STYLES[styleIndex]]}`, 28, -20, 21, 320);
+    const styleLabel = createLabel(host, panel, "runtime_profile_editor_style", `头像风格：${AVATAR_STYLE_LABEL[AVATAR_STYLES[styleIndex]]}`, 48, 8, 22, 320);
     styleLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
+    const inputHint = createLabel(host, panel, "runtime_profile_editor_input_hint", "若模拟器无法输入，请在微信小游戏端设置昵称", 0, -38, 18, 560);
+    inputHint.color = new Color(188, 209, 231, 255);
 
-    createButton(panel, "runtime_profile_editor_input_btn", "输入昵称", 152, 52, 184, 64, () => {
+    createButton(panel, "runtime_profile_editor_input_btn", "输入昵称", 160, 52, 216, 56, () => {
         host.playEffect("btn_press");
         tryInputNickname(
             draftName,
             (next) => {
                 draftName = normalizeNicknameInput(next);
-                nicknameLabel.string = draftName || "未设置昵称";
+                nicknameLabel.string = `昵称：${draftName || "未设置"}`;
                 drawPreview();
             },
             () => host.showTips("当前环境不支持昵称输入，请在微信小游戏端填写")
         );
     });
 
-    createButton(panel, "runtime_profile_editor_style_btn", "切换头像", 152, 52, 184, 2, () => {
+    createButton(panel, "runtime_profile_editor_style_btn", "切换头像", 160, 52, 216, 8, () => {
         host.playEffect("btn_press");
         styleIndex = (styleIndex + 1) % AVATAR_STYLES.length;
         styleLabel.string = `头像风格：${AVATAR_STYLE_LABEL[AVATAR_STYLES[styleIndex]]}`;
         drawPreview();
     });
 
-    createButton(panel, "runtime_profile_editor_cancel_btn", "取消", 132, 50, -86, -134, () => {
+    createButton(panel, "runtime_profile_editor_cancel_btn", "取消", 132, 50, -96, -168, () => {
         host.playEffect("btn_press");
         closeProfileEditor(indexNode);
     });
 
-    createButton(panel, "runtime_profile_editor_save_btn", "保存资料", 172, 50, 104, -134, () => {
+    createButton(panel, "runtime_profile_editor_save_btn", "保存资料", 172, 50, 112, -168, () => {
         host.playEffect("btn_press");
         if (!draftName) {
             host.showTips("请先输入昵称");
@@ -592,10 +594,10 @@ function createTopBar(host: any, indexNode: Node) {
         .repeatForever()
         .start();
 
-    createAvatarBadge(host, profileCard, "runtime_profile_avatar", profile, -264, 0, 88);
+    createAvatarBadge(host, profileCard, "runtime_profile_avatar", profile, -248, 0, 88);
     const avatarGlow = new Node("runtime_profile_avatar_glow");
     avatarGlow.setParent(profileCard);
-    avatarGlow.setPosition(-264, 0, 0);
+    avatarGlow.setPosition(-248, 0, 0);
     avatarGlow.addComponent(UITransform).setContentSize(102, 102);
     const avatarGlowG = avatarGlow.addComponent(Graphics);
     avatarGlowG.clear();
@@ -615,7 +617,7 @@ function createTopBar(host: any, indexNode: Node) {
 
     const hasNickname = !!normalizeNicknameInput(profile.nickname || "");
     const displayName = hasNickname ? getDisplayNickname(profile) : "未设置昵称";
-    const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -106, 24, hasNickname ? 32 : 28, 260);
+    const nameLabel = createLabel(host, profileCard, "runtime_profile_name", displayName, -82, 24, hasNickname ? 30 : 27, 230);
     nameLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     nameLabel.color = new Color(246, 252, 255, 255);
 
@@ -624,10 +626,10 @@ function createTopBar(host: any, indexNode: Node) {
         profileCard,
         "runtime_profile_sub",
         `Lv.${profile.level}｜${profile.cueName}｜连胜 ${profile.winStreak || 0}（最高 ${profile.bestWinStreak || 0}）`,
-        -104,
+        -82,
         -24,
-        17,
-        336
+        16,
+        282
     );
     subLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     subLabel.color = new Color(198, 224, 248, 255);
@@ -1066,17 +1068,10 @@ export function setupHomeScene(host: any) {
         growthPanel.setPosition(0, compact ? 112 : 126, 0);
     }
 
-    const profile = loadProfile();
-    const hasNickname = !!normalizeNicknameInput(profile.nickname || "");
-    const titleText = hasNickname ? `欢迎回来，${getDisplayNickname(profile)}` : "欢迎回来";
-    const homeTitle = createLabel(host, indexNode, "runtime_home_title", titleText, 0, compact ? 30 : 44, compact ? 36 : 40, 520);
-    homeTitle.color = new Color(241, 249, 255, 255);
-    const homeSub = createLabel(host, indexNode, "runtime_home_sub", "选择模式开局，持续成长解锁更强球杆", 0, compact ? 2 : 12, 20, 540);
-    homeSub.color = new Color(200, 223, 245, 255);
-
-    createModeCard(host, indexNode, MODE_DEFS[0], 0, compact ? -70 : -56, 980, 118);
-    createModeCard(host, indexNode, MODE_DEFS[1], 0, compact ? -202 : -190, 980, 118);
-    createModeCard(host, indexNode, MODE_DEFS[2], 0, compact ? -334 : -324, 980, 118);
+    // Keep center area clean to avoid text overlap on small screens.
+    createModeCard(host, indexNode, MODE_DEFS[0], 0, compact ? -26 : -18, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[1], 0, compact ? -158 : -150, 980, 118);
+    createModeCard(host, indexNode, MODE_DEFS[2], 0, compact ? -290 : -282, 980, 118);
 
     const profilePrompt = loadProfile();
     if (!profilePrompt.nickname && sys.localStorage.getItem(PROFILE_PROMPT_KEY) !== "1") {
