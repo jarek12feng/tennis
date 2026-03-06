@@ -800,18 +800,30 @@ export class main extends Component {
         this.gotoResultSceneWithReward(win, win ? 120 : 40);
     }
 
+    private calcStreakBonusCoin(baseReward: number) {
+        const streak = Math.max(0, this.best_streak || 0);
+        if (streak < 2) return { streak, bonus: 0 };
+        const ratio = streak >= 6 ? 0.45 : streak >= 4 ? 0.28 : 0.15;
+        const bonus = Math.max(10, Math.floor(baseReward * ratio));
+        return { streak, bonus };
+    }
+
     private gotoResultSceneWithReward(win: boolean, reward: number) {
         this.stopModeTimer();
         const profile = loadProfile();
-        const settle = settleMatchReward(win, profile.selectedMode || "classic8", reward);
+        const streakRet = this.calcStreakBonusCoin(reward);
+        const finalReward = reward + streakRet.bonus;
+        const settle = settleMatchReward(win, profile.selectedMode || "classic8", finalReward);
         saveResult({
             win,
             mode: profile.selectedMode || "classic8",
-            rewardCoin: reward,
+            rewardCoin: finalReward,
             elapsedSec: 0,
             xpGain: settle.xpGain,
             level: settle.level,
             levelUp: settle.levelUp,
+            bestStreak: streakRet.streak,
+            streakBonusCoin: streakRet.bonus,
         });
         this.loadSceneSafe("Scene_Result");
     }

@@ -34,6 +34,8 @@ export type GameResult = {
     xpGain?: number;
     level?: number;
     levelUp?: number;
+    bestStreak?: number;
+    streakBonusCoin?: number;
 };
 
 export type CoinTxnType = "add" | "spend";
@@ -755,7 +757,7 @@ export function flushPendingCoinOps() {
 export function loadResult(): GameResult {
     const raw = sys.localStorage.getItem(RESULT_KEY);
     if (!raw) {
-        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0 };
+        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0 };
     }
     try {
         const data = JSON.parse(raw);
@@ -767,9 +769,11 @@ export function loadResult(): GameResult {
             xpGain: normalizeCoin(data.xpGain, 0),
             level: Math.max(1, normalizeCoin(data.level, 1)),
             levelUp: normalizeCoin(data.levelUp, 0),
+            bestStreak: normalizeCoin(data.bestStreak, 0),
+            streakBonusCoin: normalizeCoin(data.streakBonusCoin, 0),
         };
     } catch {
-        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0 };
+        return { win: false, mode: "classic8", rewardCoin: 0, elapsedSec: 0, xpGain: 0, level: 1, levelUp: 0, bestStreak: 0, streakBonusCoin: 0 };
     }
 }
 
@@ -782,6 +786,8 @@ export function saveResult(result: GameResult) {
         xpGain: normalizeCoin(result.xpGain, 0),
         level: Math.max(1, normalizeCoin(result.level, 1)),
         levelUp: normalizeCoin(result.levelUp, 0),
+        bestStreak: normalizeCoin(result.bestStreak, 0),
+        streakBonusCoin: normalizeCoin(result.streakBonusCoin, 0),
     };
     sys.localStorage.setItem(RESULT_KEY, JSON.stringify(normalized));
 }

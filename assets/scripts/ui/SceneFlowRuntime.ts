@@ -1046,7 +1046,10 @@ export function setupResultScene(host: any) {
     createLabel(host, indexNode, "runtime_result_title", result.win ? "\u672c\u5c40\u80dc\u5229" : "\u672c\u5c40\u5931\u5229", 0, 220, 56, 480);
     createLabel(host, indexNode, "runtime_result_mode", `\u6a21\u5f0f\uff1a${getModeDisplayName(result.mode)}`, 0, 166, 30, 500);
     createLabel(host, indexNode, "runtime_result_reward", `\u5956\u52b1\u91d1\u5e01 +${result.rewardCoin}`, 0, 124, 30, 500);
-    createLabel(host, indexNode, "runtime_result_xp", `经验 +${result.xpGain || 0}  当前 Lv.${result.level || growth.level}`, 0, 86, 28, 500);
+    if ((result.streakBonusCoin || 0) > 0) {
+        createLabel(host, indexNode, "runtime_result_streak_bonus", `连击奖励 +${result.streakBonusCoin}（最高连击 x${result.bestStreak || 0}）`, 0, 92, 24, 540);
+    }
+    createLabel(host, indexNode, "runtime_result_xp", `经验 +${result.xpGain || 0}  当前 Lv.${result.level || growth.level}`, 0, 56, 28, 500);
     if ((result.levelUp || 0) > 0) {
         createLabel(host, indexNode, "runtime_result_levelup", `升级提示：本局提升 ${result.levelUp} 级`, 0, 50, 26, 520);
     }
