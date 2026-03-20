@@ -1,4 +1,67 @@
-﻿import { Graphics, Intersection2D, macro, Node, Vec3 } from "cc";
+﻿import { Color, Graphics, Intersection2D, Label, macro, Node, tween, Tween, UIOpacity, UITransform, Vec2, Vec3 } from "cc";
+
+// ---------- AI 思考动画 ----------
+function showAiThinking(host: any) {
+    const playNode = host.node.getChildByPath("play");
+    if (!playNode) return;
+
+    let panel = playNode.getChildByName("ai_thinking_panel");
+    if (!panel) {
+        panel = new Node("ai_thinking_panel");
+        panel.setParent(playNode);
+        panel.addComponent(UITransform).setContentSize(320, 68);
+        panel.setPosition(0, 210, 0);
+
+        const g = panel.addComponent(Graphics);
+        g.fillColor = new Color(14, 22, 38, 200);
+        g.roundRect(-160, -34, 320, 68, 18);
+        g.fill();
+        g.strokeColor = new Color(100, 200, 255, 180);
+        g.lineWidth = 2;
+        g.roundRect(-160, -34, 320, 68, 18);
+        g.stroke();
+
+        const textNode = new Node("text");
+        textNode.setParent(panel);
+        textNode.addComponent(UITransform).setContentSize(300, 56);
+        const label = textNode.addComponent(Label);
+        label.string = "AI 思考中...";
+        label.fontSize = 30;
+        label.lineHeight = 36;
+        label.color = new Color(130, 210, 255, 255);
+        label.outlineColor = new Color(0, 0, 0, 200);
+        label.outlineWidth = 2;
+        label.horizontalAlign = Label.HorizontalAlign.CENTER;
+        label.verticalAlign = Label.VerticalAlign.CENTER;
+        label.useSystemFont = true;
+        label.fontFamily = "";
+    }
+
+    panel.active = true;
+    const opacity = panel.getComponent(UIOpacity) || panel.addComponent(UIOpacity);
+    opacity.opacity = 255;
+    Tween.stopAllByTarget(panel);
+    // 轻微上下浮动动画，表现"思考感"
+    tween(panel)
+        .to(0.4, { position: new Vec3(0, 218, 0) })
+        .to(0.4, { position: new Vec3(0, 210, 0) })
+        .union()
+        .repeatForever()
+        .start();
+    host._aiThinkingPanel = panel;
+}
+
+function hideAiThinking(host: any) {
+    const panel = host._aiThinkingPanel as Node | undefined;
+    if (!panel || !panel.isValid) return;
+    Tween.stopAllByTarget(panel);
+    const opacity = panel.getComponent(UIOpacity) || panel.addComponent(UIOpacity);
+    tween(opacity).to(0.2, { opacity: 0 }).call(() => {
+        if (panel.isValid) panel.active = false;
+        opacity.opacity = 255;
+    }).start();
+    host._aiThinkingPanel = null;
+}
 
 const TIPS_CUE_IN_BAG = ["白球入袋，交换击球。", "犯规：白球落袋。", "进入自由摆球。"];
 const TIPS_FOUL_SWITCH = ["未进球，交换回合。", "本杆未得分，换人。", "回合结束，轮到对手。"];
@@ -43,16 +106,41 @@ function rotate2D(direction: Vec3, deg: number) {
 
 function getAiConfig(host: any) {
     const beginner = !!host.beginnerMode;
-    let aimErrorDeg = beginner ? 4.8 : 2.8;
-    let powerJitter = beginner ? 0.18 : 0.1;
-    let missChance = beginner ? 0.24 : 0.12;
+    const diff: string = host.selectedDifficulty || "normal";
 
-    if (host.currentMode === "classic8") {
-        aimErrorDeg = beginner ? 4.2 : 2.4;
-        powerJitter = beginner ? 0.16 : 0.08;
-        missChance = beginner ? 0.2 : 0.09;
+    // 排位赛：AI 难度根据段位自动调整（不受 selectedDifficulty 影响）
+    if (host.currentMode === "ranked" && !beginner) {
+        const rankedDiff: string = host.rankedAiDifficulty || "normal";
+        if (rankedDiff === "easy") {
+            return { aimErrorDeg: 5.0, powerJitter: 0.20, missChance: 0.35 };
+        }
+        if (rankedDiff === "hard") {
+            return { aimErrorDeg: 1.4, powerJitter: 0.05, missChance: 0.04 };
+        }
+        if (rankedDiff === "master") {
+            // 白金段位：极高精度AI，几乎不失误
+            return { aimErrorDeg: 0.8, powerJitter: 0.03, missChance: 0.02 };
+        }
+        // normal（白银）
+        return { aimErrorDeg: 2.4, powerJitter: 0.08, missChance: 0.09 };
     }
 
+    // 经典8球根据难度档位调整 AI 参数
+    if (host.currentMode === "classic8" && !beginner) {
+        if (diff === "easy") {
+            return { aimErrorDeg: 5.5, powerJitter: 0.22, missChance: 0.38 };
+        }
+        if (diff === "hard") {
+            return { aimErrorDeg: 1.4, powerJitter: 0.05, missChance: 0.04 };
+        }
+        // normal（默认）
+        return { aimErrorDeg: 2.4, powerJitter: 0.08, missChance: 0.09 };
+    }
+
+    // 新手模式 / 其他模式
+    let aimErrorDeg = beginner ? 4.8 : 2.8;
+    let powerJitter = beginner ? 0.18 : 0.1;
+    let missChance  = beginner ? 0.24 : 0.12;
     return { aimErrorDeg, powerJitter, missChance };
 }
 
@@ -190,9 +278,11 @@ export function aiHit(host: any) {
     }
 
     if (!host.white_ball_node.parent.active) {
-        const hasTargetNode = host.node.getChildByPath("play/bag_points").children.find((bagNode: Node) => {
+        const bagPointsNode = host.node.getChildByPath("play/bag_points");
+        const hasTargetNode = bagPointsNode && bagPointsNode.children.find((bagNode: Node) => {
             return allTargetBalls.find((targetBallNode: Node) => {
                 const baseBallNode = targetBallNode.getChildByPath("base_ball");
+                if (!baseBallNode) return false;
                 const blockBall = getBlockBall(allActiveBalls, targetBallNode, baseBallNode, bagNode, host.ball_radius);
                 if (blockBall) return false;
 
@@ -200,7 +290,8 @@ export function aiHit(host: any) {
                     bagNode.getWorldPosition().subtract(baseBallNode.getWorldPosition()).normalize().multiplyScalar(host.ball_radius * -4)
                 );
                 const existsBall = allActiveBallsWithoutWhite.find((ballNode: Node) => {
-                    return ballNode.getChildByPath("base_ball").getWorldPosition().subtract(nowPos).length() < host.ball_radius * 2;
+                    const bb = ballNode.getChildByPath("base_ball");
+                    return bb && bb.getWorldPosition().subtract(nowPos).length() < host.ball_radius * 2;
                 });
                 if (!existsBall && host.isInTable(nowPos)) {
                     host.white_ball_node.setWorldPosition(nowPos);
@@ -216,9 +307,12 @@ export function aiHit(host: any) {
         }
     }
 
-    host.node.getChildByPath("play/bag_points").children.forEach((bagNode: Node) => {
+    const bagPointsNode2 = host.node.getChildByPath("play/bag_points");
+    if (!bagPointsNode2) return;
+    bagPointsNode2.children.forEach((bagNode: Node) => {
         allTargetBalls.forEach((targetBall: Node) => {
             const baseBallNode = targetBall.getChildByPath("base_ball");
+            if (!baseBallNode) return;
             const blockBall = getBlockBall(allActiveBalls, targetBall, baseBallNode, bagNode, host.ball_radius);
             if (blockBall) return;
 
@@ -228,8 +322,10 @@ export function aiHit(host: any) {
             const blockBall2 = allActiveBallsWithoutWhite
                 .filter((v: Node) => v.name !== targetBall.name)
                 .find((v: Node) => {
+                    const bb = v.getChildByPath("base_ball");
+                    if (!bb) return false;
                     return Intersection2D.pointLineDistance(
-                        v.getChildByPath("base_ball").getWorldPosition().toVec2(),
+                        bb.getWorldPosition().toVec2(),
                         shadowBallPos.clone().toVec2(),
                         host.white_ball_node.getWorldPosition().toVec2(),
                         true
@@ -282,9 +378,12 @@ export function aiHit(host: any) {
         host.power_percent = 0.64 + Math.random() * 0.32;
     }
 
+    showAiThinking(host);
+    const thinkDelay = 0.55 + Math.random() * 0.65;
     host.scheduleOnce(() => {
+        hideAiThinking(host);
         host.poleHit();
-    }, 0.45 + Math.random() * 0.45);
+    }, thinkDelay);
     return true;
 }
 
