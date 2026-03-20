@@ -2,7 +2,7 @@
   "ver": "1.0.27",
   "importer": "image",
   "imported": true,
-  "uuid": "f733d17a-6ec8-411c-aa5f-364eec4c7650",
+  "uuid": "1bfdedf3-505f-4b9e-a374-1c4463bb9d0b",
   "files": [
     ".json",
     ".png"
@@ -10,14 +10,14 @@
   "subMetas": {
     "6c48a": {
       "importer": "texture",
-      "uuid": "f733d17a-6ec8-411c-aa5f-364eec4c7650@6c48a",
+      "uuid": "1bfdedf3-505f-4b9e-a374-1c4463bb9d0b@6c48a",
       "displayName": "power",
       "id": "6c48a",
       "name": "texture",
       "userData": {
         "wrapModeS": "clamp-to-edge",
         "wrapModeT": "clamp-to-edge",
-        "imageUuidOrDatabaseUri": "f733d17a-6ec8-411c-aa5f-364eec4c7650",
+        "imageUuidOrDatabaseUri": "1bfdedf3-505f-4b9e-a374-1c4463bb9d0b",
         "isUuid": true,
         "visible": false,
         "minfilter": "linear",
@@ -34,7 +34,7 @@
     },
     "f9941": {
       "importer": "sprite-frame",
-      "uuid": "f733d17a-6ec8-411c-aa5f-364eec4c7650@f9941",
+      "uuid": "1bfdedf3-505f-4b9e-a374-1c4463bb9d0b@f9941",
       "displayName": "power",
       "id": "f9941",
       "name": "spriteFrame",
@@ -113,7 +113,7 @@
           ]
         },
         "isUuid": true,
-        "imageUuidOrDatabaseUri": "f733d17a-6ec8-411c-aa5f-364eec4c7650@6c48a",
+        "imageUuidOrDatabaseUri": "1bfdedf3-505f-4b9e-a374-1c4463bb9d0b@6c48a",
         "atlasUuid": "",
         "trimType": "auto"
       },
@@ -129,6 +129,6 @@
     "type": "sprite-frame",
     "hasAlpha": true,
     "fixAlphaTransparencyArtifacts": false,
-    "redirect": "f733d17a-6ec8-411c-aa5f-364eec4c7650@6c48a"
+    "redirect": "1bfdedf3-505f-4b9e-a374-1c4463bb9d0b@6c48a"
   }
 }

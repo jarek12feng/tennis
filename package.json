@@ -1,6 +1,9 @@
 {
   "name": "DymicBilliards",
   "uuid": "28507f56-3ea3-42f6-a559-d241a14556c0",
+  "scripts": {
+    "sync:cloudfn": "powershell -ExecutionPolicy Bypass -File ./scripts/sync-cloudfunctions.ps1"
+  },
   "creator": {
     "version": "3.8.6"
   },

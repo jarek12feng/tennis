@@ -2,7 +2,7 @@
   "ver": "1.0.27",
   "importer": "image",
   "imported": true,
-  "uuid": "68ba0b02-3aa8-43af-8959-0966874f2154",
+  "uuid": "9b38a34b-16af-4d64-8dcf-d2c7f9c8ae05",
   "files": [
     ".json",
     ".png"
@@ -10,7 +10,7 @@
   "subMetas": {
     "6c48a": {
       "importer": "texture",
-      "uuid": "68ba0b02-3aa8-43af-8959-0966874f2154@6c48a",
+      "uuid": "9b38a34b-16af-4d64-8dcf-d2c7f9c8ae05@6c48a",
       "displayName": "hand",
       "id": "6c48a",
       "name": "texture",
@@ -22,7 +22,7 @@
         "mipfilter": "none",
         "anisotropy": 0,
         "isUuid": true,
-        "imageUuidOrDatabaseUri": "68ba0b02-3aa8-43af-8959-0966874f2154",
+        "imageUuidOrDatabaseUri": "9b38a34b-16af-4d64-8dcf-d2c7f9c8ae05",
         "visible": false
       },
       "ver": "1.0.22",
@@ -34,7 +34,7 @@
     },
     "f9941": {
       "importer": "sprite-frame",
-      "uuid": "68ba0b02-3aa8-43af-8959-0966874f2154@f9941",
+      "uuid": "9b38a34b-16af-4d64-8dcf-d2c7f9c8ae05@f9941",
       "displayName": "hand",
       "id": "f9941",
       "name": "spriteFrame",
@@ -113,7 +113,7 @@
           ]
         },
         "isUuid": true,
-        "imageUuidOrDatabaseUri": "68ba0b02-3aa8-43af-8959-0966874f2154@6c48a",
+        "imageUuidOrDatabaseUri": "9b38a34b-16af-4d64-8dcf-d2c7f9c8ae05@6c48a",
         "atlasUuid": "",
         "trimType": "auto"
       },
@@ -129,6 +129,6 @@
     "type": "sprite-frame",
     "hasAlpha": true,
     "fixAlphaTransparencyArtifacts": false,
-    "redirect": "68ba0b02-3aa8-43af-8959-0966874f2154@6c48a"
+    "redirect": "9b38a34b-16af-4d64-8dcf-d2c7f9c8ae05@6c48a"
   }
 }

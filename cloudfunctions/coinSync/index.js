@@ -3,6 +3,7 @@ const cloud = require("wx-server-sdk");
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 
 const db = cloud.database();
+const DEFAULT_SERVER_COIN = 2000;
 
 function toInt(v, fallback = 0) {
   const n = Number(v);
@@ -38,19 +39,18 @@ function sanitizeOps(rawOps) {
 exports.main = async (event) => {
   const { OPENID } = cloud.getWXContext();
   const pendingOps = sanitizeOps(event?.operations);
-  const fallbackCoin = toInt(event?.coin, 0);
   const now = Date.now();
 
   try {
     const ret = await db.runTransaction(async (tx) => {
       const walletRef = tx.collection("player_wallet").doc(OPENID);
 
-      let walletCoin = fallbackCoin;
+      let walletCoin = DEFAULT_SERVER_COIN;
       let walletExists = false;
       try {
         const walletSnap = await walletRef.get();
         walletExists = true;
-        walletCoin = toInt(walletSnap?.data?.coin, fallbackCoin);
+        walletCoin = toInt(walletSnap?.data?.coin, DEFAULT_SERVER_COIN);
       } catch (err) {
         if (!isNotFoundErr(err)) throw err;
       }
@@ -132,4 +132,3 @@ exports.main = async (event) => {
     };
   }
 };
-

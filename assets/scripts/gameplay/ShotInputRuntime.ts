@@ -1,11 +1,19 @@
-﻿import { Color, Graphics, Node, NodeEventType, UIOpacity, UITransform, Vec3 } from "cc";
+﻿import { Color, Graphics, Label, Node, NodeEventType, RigidBody2D, UIOpacity, UITransform, Vec2, Vec3 } from "cc";
 
 function isInputLocked(host: any) {
-    return host.is_ai_turn || host.is_ball_running || host.is_putting_free_ball;
+    return host.is_ai_turn || host.is_ball_running || host.is_putting_free_ball || host.is_counting_down;
 }
 
 function clamp(v: number, min: number, max: number) {
     return Math.max(min, Math.min(max, v));
+}
+
+export const POWER_CURVE_EXPONENT = 1.0;
+
+export function applyPowerCurve(percent: number): number {
+    const p = clamp(percent, 0, 1);
+    const normalized = p <= 0.02 ? 0 : (p - 0.02) / 0.98;
+    return Math.pow(Math.max(0, normalized), POWER_CURVE_EXPONENT);
 }
 
 function readPowerPercent(host: any, fallback = 0) {
@@ -84,11 +92,12 @@ function getLegalTargetBalls(host: any): Node[] {
 }
 
 function setLegacyGuide(host: any, showBeam: boolean) {
+    const allowGuide = showBeam && host.currentMode !== "ranked";
     if (host.aid_path_node && host.aid_path_node.isValid) {
-        host.aid_path_node.active = showBeam;
+        host.aid_path_node.active = allowGuide;
         let op = host.aid_path_node.getComponent(UIOpacity);
         if (!op) op = host.aid_path_node.addComponent(UIOpacity);
-        op.opacity = showBeam ? 220 : 0;
+        op.opacity = allowGuide ? 220 : 0;
     }
     if (host.aid_ball_node && host.aid_ball_node.isValid) {
         let op = host.aid_ball_node.getComponent(UIOpacity);
@@ -98,7 +107,7 @@ function setLegacyGuide(host: any, showBeam: boolean) {
     }
 }
 
-function clearGuide(host: any) {
+export function clearGuide(host: any) {
     const lineNode = host.runtimeSuggestLine;
     if (lineNode && lineNode.isValid) {
         const g = lineNode.getComponent(Graphics);
@@ -128,6 +137,21 @@ function setRingAt(host: any, worldPos: Vec3) {
     if (parent) ring.setSiblingIndex(parent.children.length - 1);
 }
 
+function drawDashedLine(g: Graphics, sx: number, sy: number, ex: number, ey: number, dashLen: number, gapLen: number) {
+    const dx = ex - sx, dy = ey - sy;
+    const total = Math.sqrt(dx * dx + dy * dy);
+    if (total < 1) return;
+    const ux = dx / total, uy = dy / total;
+    let pos = 0;
+    while (pos < total) {
+        const segEnd = Math.min(pos + dashLen, total);
+        g.moveTo(sx + ux * pos, sy + uy * pos);
+        g.lineTo(sx + ux * segEnd, sy + uy * segEnd);
+        pos += dashLen + gapLen;
+    }
+    g.stroke();
+}
+
 function drawTargetGuide(host: any, targetWorld: Vec3, moveDir: Vec3) {
     const playNode = host.node.getChildByPath("play");
     const lineNode = host.runtimeSuggestLine;
@@ -144,17 +168,49 @@ function drawTargetGuide(host: any, targetWorld: Vec3, moveDir: Vec3) {
     const endW = targetWorld.clone().add(moveDir.clone().multiplyScalar(95));
     const end = playUI.convertToNodeSpaceAR(endW);
 
-    g.lineWidth = 8;
-    g.strokeColor = new Color(0, 0, 0, 155);
-    g.moveTo(start.x + 1, start.y - 1);
-    g.lineTo(end.x + 1, end.y - 1);
-    g.stroke();
+    // 不同模式虚线参数：经典/排位/障碍长虚线，限时中等，技巧短虚线增加难度
+    const mode = host.currentMode || "classic8";
+    let dashLen: number, gapLen: number;
+    if (mode === "trickShot") {
+        dashLen = 7; gapLen = 11;
+    } else if (mode === "ranked") {
+        dashLen = 9; gapLen = 10;
+    } else if (mode === "timeRush") {
+        dashLen = 12; gapLen = 9;
+    } else {
+        // classic8 / obstacle
+        dashLen = 20; gapLen = 7;
+    }
 
-    g.lineWidth = 5;
+    g.lineWidth = 4;
+    g.strokeColor = new Color(0, 0, 0, 155);
+    drawDashedLine(g, start.x + 1, start.y - 1, end.x + 1, end.y - 1, dashLen, gapLen);
+
+    g.lineWidth = 2;
     g.strokeColor = new Color(255, 255, 255, 255);
-    g.moveTo(start.x, start.y);
-    g.lineTo(end.x, end.y);
-    g.stroke();
+    drawDashedLine(g, start.x, start.y, end.x, end.y, dashLen, gapLen);
+}
+
+function drawRankedAimLine(host: any, whiteWorld: Vec3, cueDir: Vec3) {
+    const playNode = host.node.getChildByPath("play");
+    const lineNode = host.runtimeSuggestLine;
+    if (!playNode || !lineNode || !lineNode.isValid) return;
+
+    const lineUI = lineNode.getComponent(UITransform);
+    const g = lineNode.getComponent(Graphics);
+    if (!g || !lineUI) return;
+
+    lineNode.setSiblingIndex(playNode.children.length - 1);
+    g.clear();
+
+    const start = lineUI.convertToNodeSpaceAR(whiteWorld.clone());
+    const endW = whiteWorld.clone().add(cueDir.clone().multiplyScalar(600));
+    const end = lineUI.convertToNodeSpaceAR(endW);
+
+    // 白色虚线，清晰可见
+    g.lineWidth = 2;
+    g.strokeColor = new Color(255, 255, 255, 220);
+    drawDashedLine(g, start.x, start.y, end.x, end.y, 14, 8);
 }
 
 function calcTargetMoveDir(host: any, white: Vec3, target: Vec3, cueDir: Vec3) {
@@ -175,32 +231,66 @@ function calcTargetMoveDir(host: any, white: Vec3, target: Vec3, cueDir: Vec3) {
 
 function updatePowerVisual(host: any, percent: number) {
     const p = clamp(percent, 0, 1);
+    const forcePct = applyPowerCurve(p);
 
     const legacyMask = host.power_btn_node?.getChildByPath("Mask");
     if (legacyMask && host.power_btn_node?.getComponent(UITransform)) {
         const maxH = host.power_btn_node.getComponent(UITransform).height;
         const size = legacyMask.getComponent(UITransform).contentSize.clone();
-        size.height = maxH * p;
+        size.height = maxH * forcePct;
         legacyMask.getComponent(UITransform).setContentSize(size);
     }
 
     const fillNode = host.runtimePowerFill;
     if (fillNode && fillNode.isValid) {
         const railH = 470;
-        const fillH = 4 + 440 * p;
+        const fillH = 4 + 440 * forcePct;
         const ui = fillNode.getComponent(UITransform);
         ui.setContentSize(34, fillH);
 
-        const g = fillNode.getComponent(Graphics);
-        if (g) {
-            g.clear();
-            g.fillColor = new Color(226, 192, 86, 240);
-            g.roundRect(-17, -fillH / 2, 34, fillH, 14);
-            g.fill();
+        // Color ramp: gold (low) → orange (mid) → red (high)
+        let r: number, g: number, b: number;
+        if (forcePct <= 0.5) {
+            const t = forcePct / 0.5;
+            r = Math.round(226 + t * (240 - 226));
+            g = Math.round(192 + t * (130 - 192));
+            b = Math.round(86  + t * (50  - 86));
+        } else {
+            const t = (forcePct - 0.5) / 0.5;
+            r = 240;
+            g = Math.round(130 + t * (60  - 130));
+            b = Math.round(50  + t * (40  - 50));
+        }
+
+        const gfx = fillNode.getComponent(Graphics);
+        if (gfx) {
+            gfx.clear();
+            gfx.fillColor = new Color(r, g, b, 240);
+            gfx.roundRect(-17, -fillH / 2, 34, fillH, 14);
+            gfx.fill();
         }
 
         // bottom anchor: drag up means stronger shot.
         fillNode.setPosition(0, -railH / 2 + fillH / 2, 0);
+
+        // Cue power bonus label: show "+X%" above the rail for upgraded cues
+        const cueBonusPct = host.power > 760 ? Math.round((host.power / 760 - 1) * 100) : 0;
+        if (!host.runtimePowerCueLabel) {
+            const labelNode = new Node("runtimePowerCueLabel");
+            const lbl = labelNode.addComponent(Label);
+            lbl.fontSize = 20;
+            lbl.color = new Color(255, 220, 80, 255);
+            fillNode.parent?.addChild(labelNode);
+            labelNode.setPosition(0, railH / 2 + 18, 0);
+            host.runtimePowerCueLabel = labelNode;
+        }
+        const cueLabelNode = host.runtimePowerCueLabel as Node;
+        if (cueLabelNode && cueLabelNode.isValid) {
+            cueLabelNode.active = cueBonusPct > 0;
+            if (cueBonusPct > 0) {
+                cueLabelNode.getComponent(Label).string = `+${cueBonusPct}%`;
+            }
+        }
     }
 }
 
@@ -259,12 +349,35 @@ function computeAndApplyAim(host: any) {
 
     const legalBalls = getLegalTargetBalls(host);
     let selected = host.runtimeSelectedBall as Node | null;
+    const manualAimPoint = host.runtimeManualAimPoint as Vec3 | null;
     const selectedLegal = !!selected && !!legalBalls.find((v: Node) => v.name === selected?.name);
-    if (!selected || !selected.active || !selectedLegal) {
-        selected = getSuggestedBall(host);
-        host.runtimeSelectedBall = selected;
+    if (selected && (!selected.active || !selectedLegal)) {
+        selected = null;
     }
+    if (!selected && !manualAimPoint) {
+        selected = getSuggestedBall(host);
+    }
+    host.runtimeSelectedBall = selected;
+
+    const white = host.white_ball_node.getWorldPosition().clone();
+    const rawOffsetDeg = Number.isFinite(host.runtimeAimOffsetDeg) ? host.runtimeAimOffsetDeg : 0;
+
+    // 无目标球时：优先按用户点空白区设定的方向瞄准
     if (!selected) {
+        if (manualAimPoint) {
+            const raw = manualAimPoint.clone().subtract(white);
+            if (raw.length() > 1e-3) {
+                const cueDir = normalizeOr(raw, new Vec3(1, 0, 0));
+                host.runtimeLastAimDir = cueDir.clone();
+                host.setPolePos(cueDir);
+                clearGuide(host);
+                return;
+            }
+        }
+        // 使用上次球杆方向或默认方向，叠加角度偏移
+        const lastDir = host.runtimeLastAimDir || new Vec3(1, 0, 0);
+        const cueDir = rotate2D(lastDir, rawOffsetDeg);
+        host.setPolePos(cueDir);
         clearGuide(host);
         return;
     }
@@ -275,18 +388,23 @@ function computeAndApplyAim(host: any) {
         return;
     }
 
-    const white = host.white_ball_node.getWorldPosition().clone();
     const target = baseNode.getWorldPosition().clone();
 
     const baseDir = normalizeOr(target.clone().subtract(white), new Vec3(1, 0, 0));
+    // 记录基准方向，供无目标球时的自由瞄准使用
+    host.runtimeLastAimDir = baseDir.clone();
 
-    const rawOffsetDeg = Number.isFinite(host.runtimeAimOffsetDeg) ? host.runtimeAimOffsetDeg : 0;
     // Left-to-right aiming keeps opposite vertical slider semantics.
     const offsetDeg = baseDir.x > 0 ? -rawOffsetDeg : rawOffsetDeg;
     const cueDir = rotate2D(baseDir, offsetDeg);
     const targetMoveDir = calcTargetMoveDir(host, white, target, cueDir);
 
     host.setPolePos(cueDir);
+    if (host.currentMode === "ranked") {
+        setRingAt(host, target);
+        drawRankedAimLine(host, white, cueDir);
+        return;
+    }
     setRingAt(host, target);
     drawTargetGuide(host, target, targetMoveDir);
     } catch (err) {
@@ -307,9 +425,13 @@ function computePowerPercentByDrag(host: any, e: any): number {
     const world = safeUILocationVec3(e);
     if (!world) return clamp(readPowerPercent(host, 0), 0, 1);
     const local = ui.convertToNodeSpaceAR(world);
-    // Absolute mapping: bottom=0, top=1.
-    const p = (local.y + ui.height / 2) / ui.height;
-    return clamp(p, 0, 1);
+
+    // 绝对位置映射：力量条底部 = 0%，顶部 = 100%
+    // 手指在力量条上的纵向位置直接对应力度百分比
+    const halfH = ui.height / 2;
+    // local.y 范围 [-halfH, +halfH]，映射到 [0, 1]
+    const p = clamp((local.y + halfH) / ui.height, 0, 1);
+    return p;
 }
 
 export function calcPower(host: any, e: any) {
@@ -320,6 +442,7 @@ export function calcPower(host: any, e: any) {
 export function resetPowerAfterShot(host: any, min = 0) {
     host.power_percent = min;
     host.runtimePowerDragging = false;
+    host.runtimeDragStartLocalY = null;
     updatePowerVisual(host, min);
 }
 
@@ -328,7 +451,7 @@ export function refreshAimGuide(host: any) {
 }
 
 export function bindShotInput(host: any, beginnerPowerThreshold: number, beginnerPowerMin: number, beginnerBoostTips: string[]) {
-    setLegacyGuide(host, true);
+    setLegacyGuide(host, host.currentMode !== "ranked");
     resetPowerAfterShot(host, 0);
 
     const powerInput = getPowerInputNode(host);
@@ -341,6 +464,10 @@ export function bindShotInput(host: any, beginnerPowerThreshold: number, beginne
         if (host.currentSceneName !== "Scene_Gameplay") return false;
         if (isInputLocked(host)) return false;
         host.runtimePowerDragging = true;
+        // Reset drag anchor so relative drag starts from 0 power.
+        host.runtimeDragStartLocalY = null;
+        host.power_percent = 0;
+        updatePowerVisual(host, 0);
         calcPower(host, e);
         return true;
     });
@@ -363,7 +490,7 @@ export function bindShotInput(host: any, beginnerPowerThreshold: number, beginne
             calcPower(host, e);
         }
 
-        if (!host.is_ai_turn && host.beginnerMode && host.power_percent < beginnerPowerThreshold) {
+        if (!host.is_ai_turn && host.beginnerMode && host.currentMode !== "ranked" && host.power_percent < beginnerPowerThreshold) {
             host.power_percent = beginnerPowerMin;
             updatePowerVisual(host, beginnerPowerMin);
             host.showTips(beginnerBoostTips[Math.floor(Math.random() * beginnerBoostTips.length)]);
@@ -390,11 +517,18 @@ export function bindShotInput(host: any, beginnerPowerThreshold: number, beginne
             const anyBall = pickAnyBallByTap(host, tapWorld);
             if (anyBall) {
                 host.showTips(`当前不能选 ${anyBall.name} 号球`);
+                return true;
             }
+            // 点击桌面空白区：切换到手动瞄准（球杆指向点击处）
+            host.runtimeSelectedBall = null;
+            host.runtimeManualAimPoint = tapWorld.clone();
+            host.runtimeAimOffsetDeg = 0;
+            computeAndApplyAim(host);
             return true;
         }
 
         host.runtimeSelectedBall = picked;
+        host.runtimeManualAimPoint = null;
         host.runtimeAimOffsetDeg = 0;
 
         const slider = host.node.getChildByPath("play/runtime_gp_angle_bg/runtime_gp_angle_slider");
@@ -423,6 +557,7 @@ export function bindShotInput(host: any, beginnerPowerThreshold: number, beginne
                 return;
             }
             host.runtimeSelectedBall = ball;
+            host.runtimeManualAimPoint = null;
             host.runtimeAimOffsetDeg = 0;
             const slider = host.node.getChildByPath("play/runtime_gp_angle_bg/runtime_gp_angle_slider");
             const knob = slider?.getChildByName("knob");
@@ -435,7 +570,7 @@ export function bindShotInput(host: any, beginnerPowerThreshold: number, beginne
     const slider = host.node.getChildByPath("play/runtime_gp_angle_bg/runtime_gp_angle_slider");
     const knob = slider?.getChildByName("knob");
     const HALF = 190;
-    const MAX_OFFSET_DEG = 16;
+    const MAX_OFFSET_DEG = 45;
 
     const updateAngle = (e: any) => {
         if (host.currentSceneName !== "Scene_Gameplay") return false;
@@ -463,4 +598,50 @@ export function bindShotInput(host: any, beginnerPowerThreshold: number, beginne
     host.runtimeAimOffsetDeg = 0;
     computeAndApplyAim(host);
     host.scheduleOnce(() => computeAndApplyAim(host), 0.05);
+}
+
+// ─── 击打点碰撞后修正（方案B）────────────────────────────────────────────────
+/**
+ * 母球与目标球发生 END_CONTACT 后调用一次。
+ * 根据击打点 (cueHitX, cueHitY) 对母球速度施加旋转修正：
+ *   hitY > 0 → 顶旋：母球沿原射击方向继续前进（加速）
+ *   hitY < 0 → 底旋：母球向反方向回缩（减速/反转）
+ *   hitX ≠ 0 → 侧旋：母球向侧方偏移
+ */
+export function applySpinCorrection(host: any) {
+    const hitX: number = host.cueHitX || 0;
+    const hitY: number = host.cueHitY || 0;
+    if (Math.abs(hitX) < 0.06 && Math.abs(hitY) < 0.06) return; // 中心击打，无需修正
+
+    const rb = host.white_ball_node?.getComponent(RigidBody2D);
+    if (!rb) return;
+    const vel = rb.linearVelocity;
+    const speed = Math.sqrt(vel.x * vel.x + vel.y * vel.y);
+    if (speed < 15) return; // 球速过低，不修正
+
+    // 使用开球时记录的射击方向作为"前进方向"基准
+    const shotDir = host.cueHitShotDir as Vec3 | null;
+    if (!shotDir) return;
+    const fx = shotDir.x, fy = shotDir.y;
+
+    // 将当前速度分解为：沿射击方向分量 + 垂直分量
+    const fwdComp = vel.x * fx + vel.y * fy;
+    const perpVx = vel.x - fx * fwdComp;
+    const perpVy = vel.y - fy * fwdComp;
+
+    // 顶旋/底旋：调整沿前进方向的速度分量
+    // hitY=1（满顶旋）→ 前进分量 +65%；hitY=-1（满底旋）→ 前进分量 -65%（可反向）
+    const SPIN_Y = 0.65;
+    const newFwdComp = fwdComp * (1 + hitY * SPIN_Y);
+
+    // 侧旋：沿垂直于射击方向施加侧向速度
+    // 垂直方向（向左为正）
+    const px = -fy, py = fx;
+    const SPIN_X = 0.35;
+    const sideAdd = speed * hitX * SPIN_X;
+
+    rb.linearVelocity = new Vec2(
+        fx * newFwdComp + perpVx + px * sideAdd,
+        fy * newFwdComp + perpVy + py * sideAdd,
+    );
 }
