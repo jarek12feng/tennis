@@ -767,7 +767,10 @@ function checkNicknameCloud(name: string): Promise<boolean> {
     return wxAny.cloud.callFunction({
         name: "leaderboard",
         data: { action: "checkNickname", nickname: name },
-    }).then((res: any) => res?.result?.ok === true);
+    }).then((res: any) => {
+        if (res?.result?.reason === "check_failed") throw new Error("check_failed");
+        return res?.result?.ok === true;
+    });
 }
 
 /** 安全销毁节点：先停止所有 tween 再 destroy */
