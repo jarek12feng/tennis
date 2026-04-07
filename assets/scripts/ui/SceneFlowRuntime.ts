@@ -1398,10 +1398,23 @@ function showProfileEditor(host: any, indexNode: Node) {
         if (!finalName) { host.showTips("请先输入昵称"); return; }
         const finalStyle = AVATAR_STYLES[styleIndex];
         if (ownedStyles.indexOf(finalStyle) < 0) { host.showTips("该头像尚未解锁，请先解锁"); return; }
-        savePlayerIdentity(finalName, finalStyle);
-        closeProfileEditor(indexNode);
-        host.showTips("资料已更新");
-        setupHomeScene(host);
+        const btnComp = saveBtn.getComponent(Button);
+        if (btnComp) btnComp.interactable = false;
+        host.showTips("正在验证…");
+        checkNicknameCloud(finalName).then((ok) => {
+            if (ok) {
+                savePlayerIdentity(finalName, finalStyle);
+                closeProfileEditor(indexNode);
+                host.showTips("资料已更新");
+                setupHomeScene(host);
+            } else {
+                if (btnComp) btnComp.interactable = true;
+                host.showTips("昵称包含违规内容，请修改");
+            }
+        }).catch(() => {
+            if (btnComp) btnComp.interactable = true;
+            host.showTips("网络异常，请重试");
+        });
     });
     drawRoundRect(saveBtn, 268, 60, 16, new Color(156, 106, 18, 250), new Color(255, 222, 118, 255));
     const saveLabel = saveBtn.getChildByName("runtime_pe_save_btn_label")?.getComponent(Label);
