@@ -1,20 +1,29 @@
 ﻿import { assetManager, Button, CircleCollider2D, Color, director, Graphics, Label, Mask, Node, NodeEventType, PolygonCollider2D, resources, RigidBody2D, Sprite, SpriteFrame, sys, Texture2D, Tween, tween, UIOpacity, UITransform, Vec2, Vec3, view } from "cc";
-import { addCoin, buyCue, buyTableTheme, checkAndUnlockAchievements, claimDailyLoginReward, claimDailyMission, claimRankedSeasonReward, equipCue, getAchievements, getAvatarUnlockCost, getCueCatalog, getCueUnlockStatus, getDailyChallengeDef, getEquippedTableTheme, getGrowthSnapshot, getModeDisplayName, getRankedScore, getRankedSeasonInfo, getRankedSeasonSettlementInfo, getRankedTier, getRankedTierDef, getSignInCalendarData, getSpinInfo, getSpinPrizes, getWinStreakTitle, equipTableTheme, loadProfile, loadResult, savePlayerIdentity, saveProfile, saveSelectedDifficulty, spinWheel, trySpendCoin, unlockAvatarStyle, TABLE_THEMES } from "../system/GameData";
+import { addCoin, buyCue, buyTableTheme, checkAndUnlockAchievements, claimDailyLoginReward, claimDailyMission, claimRankedSeasonReward, equipCue, getAchievements, getAvatarUnlockCost, getCueCatalog, getCueUnlockStatus, getCueUpgradeCost, getCueUpgradeLevel, getDailyChallengeDef, getEquippedTableTheme, getGrowthSnapshot, getModeDisplayName, getRankedScore, getRankedSeasonInfo, getRankedSeasonSettlementInfo, getRankedTier, getRankedTierDef, getSignInCalendarData, getSpinInfo, getSpinPrizes, getWinStreakTitle, equipTableTheme, loadProfile, loadResult, savePlayerIdentity, saveProfile, saveSelectedDifficulty, spinWheel, trySpendCoin, unlockAvatarStyle, upgradeCue, TABLE_THEMES } from "../system/GameData";
 import {
     fetchFriendRankByKey,
-    FRIEND_RANK_AUTO_SWITCH_THRESHOLD,
     FriendRankEntry,
-    RankScope,
     RANK_CATEGORIES,
     RANK_DISPLAY,
     RANK_KEY_MAP,
-    RANK_SCOPES,
-    RANK_SCOPE_DISPLAY,
     RankCategory,
     syncCurrentPlayerRankScores,
 } from "../system/FriendRank";
 import { getActiveActivities, getActivityDaysLeft, ActivityDef } from "../system/ActivityRuntime";
-import { trackDailyChallengeClaim, trackRematchClick, trackShareClick, trackShareSuccess } from "../system/Analytics";
+import { generateFakeOpponent } from "../gameplay/FakeOpponent";
+import {
+    trackCuePurchase,
+    trackCueUpgrade,
+    trackDailyChallengeClaim,
+    trackDailySigninClaim,
+    trackModeStartBlocked,
+    trackModeStartClick,
+    trackPanelOpen,
+    trackRematchClick,
+    trackSeasonRewardClaim,
+    trackShareClick,
+    trackShareSuccess,
+} from "../system/Analytics";
 
 declare const wx: any;
 
@@ -30,7 +39,9 @@ type ModeDef = {
 const SHOP_SCENE_FLAG_KEY = "open_shop_scene";
 const FREE_COIN_LAST_CLAIM_KEY = "home_free_coin_last_claim_at";
 const FREE_COIN_COOLDOWN_MS = 3 * 60 * 60 * 1000;
+const FREE_COIN_CLAIM_AMOUNT = 60;
 const TUTORIAL_DONE_KEY = "tut_v1_done";
+const DAILY_ALL_MISSIONS_BONUS = 50;
 
 const MODE_DEFS: ModeDef[] = [
     {
@@ -68,7 +79,7 @@ const MODE_DEFS: ModeDef[] = [
     {
         key: "ranked",
         title: "排位赛",
-        subtitle: "段位越高 · 奖励越多 · AI越强",
+        subtitle: "段位越高 · 奖励越多 · 对手更强",
         badge: "主线",
         color: new Color(100, 30, 160, 245),
         rewardHint: "积分晋升 · 金币入场",
@@ -187,8 +198,9 @@ function getPowerBlockStr(filled: number, total = 5): string {
 }
 
 const spriteCache = new Map<string, SpriteFrame | null>();
+const SPRITE_CACHE_MAX = 200;
 const spriteLoadingQueue = new Map<string, Array<(sf: SpriteFrame | null) => void>>();
-const SPRITE_BUNDLE_CANDIDATES = ["art", "resources", "start-scene", "main"];
+const SPRITE_BUNDLE_CANDIDATES = ["art", "resources", "main"];
 const PROFILE_MODAL_MASK = "runtime_profile_mask";
 const PROFILE_MODAL_PANEL = "runtime_profile_panel";
 const DAILY_MISSION_MODAL_MASK = "runtime_daily_mission_mask";
@@ -244,19 +256,26 @@ const AVATAR_THEME: Record<string, { ring: Color; fill: Color; text: Color }> = 
 function safeLoadScene(host: any, sceneName: string) {
     if (host.runtimeSceneLoading) return;
     host.runtimeSceneLoading = true;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     // Avoid switching scene in the same touch dispatch frame on native simulator.
     setTimeout(() => {
         director.loadScene(sceneName, () => {
+            if (fallbackTimer !== null) { clearTimeout(fallbackTimer); fallbackTimer = null; }
             host.runtimeSceneLoading = false;
         });
     }, 0);
-    setTimeout(() => {
+    fallbackTimer = setTimeout(() => {
         host.runtimeSceneLoading = false;
     }, 3000);
 }
 
-function beginModeMatch(host: any, modeKey: string) {
-    if (host.runtimeModeStartLock) return false;
+function beginModeMatch(host: any, modeKey: string, source = "unknown") {
+    const selected = (modeKey || "classic8").trim() || "classic8";
+    trackModeStartClick(selected, source);
+    if (host.runtimeModeStartLock) {
+        trackModeStartBlocked(selected, "start_lock");
+        return false;
+    }
     host.runtimeModeStartLock = true;
 
     const releaseLock = () => {
@@ -264,13 +283,13 @@ function beginModeMatch(host: any, modeKey: string) {
     };
 
     try {
-        const selected = (modeKey || "classic8").trim() || "classic8";
         if (selected === "ranked") {
             const profile = loadProfile();
             const rs = profile.rankedScore || 1000;
             const tierDef = getRankedTierDef(rs);
             const spend = trySpendCoin(tierDef.entryFee, "ranked_entry");
             if (!spend.ok) {
+                trackModeStartBlocked(selected, "ranked_entry_coin_not_enough");
                 host.showTips(`金币不足！${tierDef.name}段排位赛需要 ${tierDef.entryFee} 金币入场（当前 ${spend.balance ?? profile.coin} 金币）`);
                 releaseLock();
                 return false;
@@ -286,6 +305,7 @@ function beginModeMatch(host: any, modeKey: string) {
         return true;
     } catch (err) {
         console.error("[beginModeMatch] error:", err);
+        trackModeStartBlocked(selected, "exception");
         releaseLock();
         host.showTips("进入模式失败，请重试");
         return false;
@@ -468,7 +488,8 @@ function loadFromBundle(path: string, bundleName: string, done: (sf: SpriteFrame
     });
 }
 
-function loadSpriteFrame(path: string, cb: (sf: SpriteFrame | null) => void) {
+function loadSpriteFrame(path: string, cb: (sf: SpriteFrame | null) => void, opts?: { silent?: boolean }) {
+    const silent = !!opts?.silent;
     const cached = spriteCache.get(path);
     if (cached) {
         cb(cached);
@@ -486,6 +507,10 @@ function loadSpriteFrame(path: string, cb: (sf: SpriteFrame | null) => void) {
         const queue = spriteLoadingQueue.get(path) || [];
         spriteLoadingQueue.delete(path);
         if (sf) {
+            if (spriteCache.size >= SPRITE_CACHE_MAX) {
+                const firstKey = spriteCache.keys().next().value;
+                if (firstKey !== undefined) spriteCache.delete(firstKey);
+            }
             spriteCache.set(path, sf);
         }
         for (const handler of queue) {
@@ -506,7 +531,7 @@ function loadSpriteFrame(path: string, cb: (sf: SpriteFrame | null) => void) {
             let idx = 0;
             const tryNext = () => {
                 if (idx >= SPRITE_BUNDLE_CANDIDATES.length) {
-                    console.warn(`[SceneFlowRuntime] load sprite failed: ${path}`);
+                    if (!silent) console.warn(`[SceneFlowRuntime] load sprite failed: ${path}`);
                     finish(null);
                     return;
                 }
@@ -665,7 +690,7 @@ function tryApplyAvatarSprite(badge: Node, name: string, avatarStyle: string, si
         portrait.setScale(scale, scale, 1);
 
         if (typeof onApplied === "function") onApplied();
-    });
+    }, { silent: true });
 }
 
 function getDisplayNickname(profile: any) {
@@ -736,10 +761,20 @@ function tryInputNickname(current: string, done: (value: string) => void, onUnsu
     done(current || "");
 }
 
+function checkNicknameCloud(name: string): Promise<boolean> {
+    const wxAny = (globalThis as any).wx;
+    if (!wxAny?.cloud?.callFunction) return Promise.resolve(true); // 非微信环境跳过
+    return wxAny.cloud.callFunction({
+        name: "leaderboard",
+        data: { action: "checkNickname", nickname: name },
+    }).then((res: any) => res?.result?.ok === true);
+}
+
 /** 安全销毁节点：先停止所有 tween 再 destroy */
 function safeDestroyNode(node: Node | null) {
     if (!node || !node.isValid) return;
     stopTweensRecursive(node);
+    node.targetOff(node);
     node.destroy();
 }
 
@@ -765,11 +800,12 @@ function claimMissionWithFeedback(host: any, missionId: string) {
     trackDailyChallengeClaim(missionId, ret.rewardCoin || 0);
     const shardStyleName = AVATAR_STYLE_LABEL[ret.rewardAvatarStyle || "ocean"] || "海蓝";
     const shardTxt = ret.rewardAvatarShard > 0 ? ` +${ret.rewardAvatarShard}头像碎片(${shardStyleName})` : "";
-    host.showTips(`任务奖励：+${ret.rewardCoin}金币 +${ret.rewardXp}经验${shardTxt}`);
+    host.showTips(`任务奖励：+${ret.rewardCoin}金币${shardTxt}`);
     return true;
 }
 
-function showDailyMissionPanel(host: any, indexNode: Node) {
+function showDailyMissionPanel(host: any, indexNode: Node, source = "unknown") {
+    trackPanelOpen("daily_mission_panel", source);
     closeDailyMissionPanel(indexNode);
     const growth = getGrowthSnapshot();
 
@@ -985,7 +1021,7 @@ function showDailyMissionPanel(host: any, indexNode: Node) {
                 host.playEffect("btn_press");
                 if (claimMissionWithFeedback(host, m.id)) {
                     closeDailyMissionPanel(indexNode);
-                    showDailyMissionPanel(host, indexNode);
+                    showDailyMissionPanel(host, indexNode, "daily_mission_claim_single");
                 }
             });
             drawRoundRect(claimBtn, 132, 50, 14, new Color(90, 52, 8, 252), new Color(252, 192, 52, 255));
@@ -1049,23 +1085,21 @@ function showDailyMissionPanel(host: any, indexNode: Node) {
             return;
         }
         let totalCoin = 0;
-        let totalXp = 0;
         let totalShard = 0;
         claimables.forEach((m) => {
             const ret = claimDailyMission(m.id);
             if (!ret.ok) return;
             totalCoin += ret.rewardCoin || 0;
-            totalXp += ret.rewardXp || 0;
             totalShard += ret.rewardAvatarShard || 0;
         });
-        // 全部任务同时领取：额外奖励 +200 金币
+        // 全部任务同时领取：额外奖励（已下调，避免经济膨胀）
         const allMissionCount = latest.missions.length;
         if (claimables.length >= allMissionCount) {
-            addCoin(200, "daily_all_missions_bonus");
-            totalCoin += 200;
-            host.showTips(`全部任务完成！额外奖励 +200金币，共 +${totalCoin}金币 +${totalXp}经验`);
+            addCoin(DAILY_ALL_MISSIONS_BONUS, "daily_all_missions_bonus");
+            totalCoin += DAILY_ALL_MISSIONS_BONUS;
+            host.showTips(`全部任务完成！额外奖励 +${DAILY_ALL_MISSIONS_BONUS}金币，共 +${totalCoin}金币`);
         } else {
-            host.showTips(`已领取：+${totalCoin}金币 +${totalXp}经验 +${totalShard}头像碎片`);
+            host.showTips(`已领取：+${totalCoin}金币 +${totalShard}头像碎片`);
         }
         closeDailyMissionPanel(indexNode);
         setupHomeScene(host);
@@ -1442,12 +1476,15 @@ function closeCueShop(indexNode: Node) {
     safeDestroyNode(indexNode.getChildByName("runtime_shop_mask"));
 }
 
-function showCueShop(host: any, indexNode: Node, onClose?: () => void) {
+function showCueShop(host: any, indexNode: Node, onClose?: () => void, source = "unknown") {
+    if (source !== "cue_shop_refresh") {
+        trackPanelOpen("cue_shop_panel", source);
+    }
     closeCueShop(indexNode);
     const profile = loadProfile();
     const owned = new Set(profile.ownedCues || ["标准球杆"]);
     const cues = getCueCatalog();
-    const refresh = () => showCueShop(host, indexNode, onClose);
+    const refresh = () => showCueShop(host, indexNode, onClose, "cue_shop_refresh");
 
     const mask = new Node("runtime_shop_mask");
     mask.setParent(indexNode);
@@ -1518,6 +1555,9 @@ function showCueShop(host: any, indexNode: Node, onClose?: () => void) {
         const rarity = CUE_RARITY_MAP[cue.name] || CUE_RARITY_MAP["标准球杆"];
         const isEquipped = profile.cueName === cue.name;
         const hasOwned = owned.has(cue.name);
+        const cueLevel = hasOwned ? getCueUpgradeLevel(cue.name) : 1;
+        const upgradeCost = hasOwned ? getCueUpgradeCost(cue.name) : 0;
+        const canUpgrade = hasOwned && cueLevel < 10;
 
         // ── 1. 稀有度边框 + 装备高亮背景 ──────────────────────────────
         const cardBg     = isEquipped ? rarity.bgEquipped     : rarity.bg;
@@ -1733,7 +1773,9 @@ function showCueShop(host: any, indexNode: Node, onClose?: () => void) {
         tagLabel.fontFamily = "";
 
         // ── 球杆名称（稀有度着色）─────────────────────────────────────────
-        const nameLabel = createLabel(host, row, `runtime_shop_name_${cue.id}`, cue.name, -12, 24, 30, 250);
+        const infoTextX = 26;
+        const infoTextW = 224;
+        const nameLabel = createLabel(host, row, `runtime_shop_name_${cue.id}`, cue.name, infoTextX, 24, 30, infoTextW);
         nameLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
         nameLabel.verticalAlign = Label.VerticalAlign.CENTER;
         nameLabel.enableWrapText = false;
@@ -1744,8 +1786,10 @@ function showCueShop(host: any, indexNode: Node, onClose?: () => void) {
 
         // ── 3. 力量方块可视化 ─────────────────────────────────────────────
         const blockStr = getPowerBlockStr(rarity.powerFill);
-        const powerText = `力量 ${blockStr}  ${theme.accent}`;
-        const powerLabel = createLabel(host, row, `runtime_shop_power_${cue.id}`, powerText, -12, -4, 20, 310);
+        const powerText = hasOwned
+            ? `力量 ${blockStr}  ${theme.accent} · Lv.${cueLevel}`
+            : `力量 ${blockStr}  ${theme.accent}`;
+        const powerLabel = createLabel(host, row, `runtime_shop_power_${cue.id}`, powerText, infoTextX, -4, 20, infoTextW);
         powerLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
         powerLabel.verticalAlign = Label.VerticalAlign.CENTER;
         powerLabel.enableWrapText = false;
@@ -1763,8 +1807,13 @@ function showCueShop(host: any, indexNode: Node, onClose?: () => void) {
         let priceText: string;
         let priceColor: Color;
         if (hasOwned) {
-            priceText = isEquipped ? "✓ 已装备" : "已拥有";
-            priceColor = isEquipped ? new Color(100, 230, 150, 255) : new Color(160, 200, 160, 255);
+            if (canUpgrade) {
+                priceText = `Lv.${cueLevel} → Lv.${cueLevel + 1}  升级${upgradeCost}金币`;
+                priceColor = new Color(224, 192, 110, 255);
+            } else {
+                priceText = `Lv.${cueLevel} 已满级`;
+                priceColor = new Color(120, 214, 162, 255);
+            }
         } else if (isLocked) {
             priceText = unlockStatus.reason;
             priceColor = new Color(180, 140, 80, 200);
@@ -1772,7 +1821,8 @@ function showCueShop(host: any, indexNode: Node, onClose?: () => void) {
             priceText = cue.price > 0 ? `${cue.price} 金币` : "免费";
             priceColor = new Color(255, 210, 80, 255);
         }
-        const priceLabel = createLabel(host, row, `runtime_shop_price_${cue.id}`, priceText, 120, 0, isLocked ? 18 : 28, 230);
+        const priceFontSize = hasOwned ? 17 : (isLocked ? 18 : 28);
+        const priceLabel = createLabel(host, row, `runtime_shop_price_${cue.id}`, priceText, 120, -28, priceFontSize, 220);
         priceLabel.enableWrapText = false;
         priceLabel.overflow = Label.Overflow.CLAMP;
         priceLabel.outlineWidth = 0;
@@ -1781,7 +1831,9 @@ function showCueShop(host: any, indexNode: Node, onClose?: () => void) {
 
         // ── 操作按钮 ──────────────────────────────────────────────────────
         const actionText = isEquipped ? "使用中" : (hasOwned ? "装备" : (isLocked ? "条件未达" : "购买"));
-        const actionBtn = createButton(row, `runtime_shop_action_${cue.id}`, actionText, 156, 58, 342, 0, () => {
+        const actionBtnWidth = hasOwned ? 110 : 156;
+        const actionBtnX = hasOwned ? 386 : 342;
+        const actionBtn = createButton(row, `runtime_shop_action_${cue.id}`, actionText, actionBtnWidth, 58, actionBtnX, 0, () => {
             host.playEffect("btn_press");
             if (isEquipped) {
                 host.showTips(`${cue.name} 已在使用`);
@@ -1794,30 +1846,57 @@ function showCueShop(host: any, indexNode: Node, onClose?: () => void) {
                 return;
             }
             if (isLocked) {
+                trackCuePurchase(cue.id, false, "locked", cue.price);
                 host.showTips(`解锁条件：${unlockStatus.reason}`);
                 return;
             }
             const ret = buyCue(cue.name);
             if (!ret.ok) {
+                trackCuePurchase(cue.id, false, ret.reason || "failed", cue.price);
                 if (ret.reason === "coin_not_enough") {
                     host.showTips(`金币不足（当前 ${ret.balance}）`);
                 } else if (ret.reason === "achievement_required") {
                     host.showTips(`需先解锁成就：${(ret as any).requiredName}`);
-                } else if (ret.reason === "level_required") {
-                    host.showTips(`需要达到 Lv.${(ret as any).requiredLevel}`);
                 } else {
                     host.showTips("购买失败，请重试");
                 }
                 return;
             }
-            host.showTips(`购买成功并已装备：${cue.name}`);
+            trackCuePurchase(cue.id, true, ret.reason || "bought", cue.price);
+            host.showTips(`购买成功并已装备：${cue.name}（消耗 ${ret.cost} 金币，余额 ${ret.balance}）`);
             refresh();
         });
+        if (hasOwned) {
+            const upgradeBtn = createButton(row, `runtime_shop_upgrade_${cue.id}`, canUpgrade ? "升级" : "满级", 96, 52, 270, 0, () => {
+                host.playEffect("btn_press");
+                if (!canUpgrade) {
+                    trackCueUpgrade(cue.id, false, "max_level", cueLevel, cueLevel, 0);
+                    host.showTips(`${cue.name} 已满级`);
+                    return;
+                }
+                const ret = upgradeCue(cue.name);
+                if (!ret.ok) {
+                    trackCueUpgrade(cue.id, false, "coin_not_enough", cueLevel, cueLevel, upgradeCost);
+                    host.showTips(`金币不足，升级需要 ${upgradeCost} 金币`);
+                    return;
+                }
+                trackCueUpgrade(cue.id, true, "upgraded", cueLevel, ret.newLevel, ret.cost);
+                host.showTips(`${cue.name} 升级至 Lv.${ret.newLevel}（消耗 ${ret.cost} 金币，余额 ${ret.balance}）`);
+                refresh();
+            });
+            if (canUpgrade) {
+                drawRoundRect(upgradeBtn, 96, 52, 15, new Color(36, 72, 130, 245), new Color(108, 176, 255, 220), 2);
+            } else {
+                drawRoundRect(upgradeBtn, 96, 52, 15, new Color(32, 44, 54, 240), new Color(110, 128, 145, 160), 2);
+                const maxLbl = upgradeBtn.getChildByName(`runtime_shop_upgrade_${cue.id}_label`)?.getComponent(Label);
+                if (maxLbl) maxLbl.color = new Color(152, 168, 188, 220);
+            }
+        }
         // 装备中按钮绿色；条件未达按钮灰色
         if (isEquipped) {
-            drawRoundRect(actionBtn, 156, 58, 16, new Color(28, 100, 60, 240), new Color(80, 220, 130, 200), 2);
+            drawRoundRect(actionBtn, actionBtnWidth, 58, 16, new Color(28, 100, 60, 240), new Color(80, 220, 130, 200), 2);
         } else if (isLocked) {
-            drawRoundRect(actionBtn, 156, 58, 16, new Color(30, 30, 40, 240), new Color(100, 100, 120, 150), 2);
+            drawRoundRect(actionBtn, actionBtnWidth, 58, 16, new Color(30, 30, 40, 240), new Color(100, 100, 120, 150), 2);
             const lockLbl = actionBtn.getChildByName(`runtime_shop_action_${cue.id}_label`)?.getComponent(Label);
             if (lockLbl) lockLbl.color = new Color(140, 140, 160, 200);
         }
@@ -1916,18 +1995,49 @@ function createTopBar(host: any, indexNode: Node) {
     borderG.rect(-640, -1, 1280, 2);
     borderG.fill();
 
-    // 左：用户头像 + 昵称 + 段位信息
-    createAvatarBadge(host, bar, "runtime_topbar_avatar", profile, -600, 2, 48);
-    const nickname = normalizeNicknameInput(profile.nickname || "") || "玩家";
-    const nameLbl = createLabel(host, bar, "runtime_topbar_name", nickname, -510, 12, 20, 180);
-    nameLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
-    nameLbl.color = new Color(246, 252, 255, 255);
-    const rs = getRankedScore();
-    const tierDef = getRankedTierDef(rs);
-    const metaLbl = createLabel(host, bar, "runtime_topbar_meta",
-        `${tierDef.name} · ${rs}分 · Lv.${profile.level}`, -510, -10, 14, 180);
-    metaLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
-    metaLbl.color = new Color(180, 210, 240, 200);
+    // 左：游戏 Logo（阴影层 + 亮色主体 + 金色下划线 + 呼吸动效）
+    const logoRoot = new Node("runtime_topbar_logo_root");
+    logoRoot.setParent(bar);
+    logoRoot.setPosition(-530, 2, 0);
+    logoRoot.addComponent(UITransform).setContentSize(240, 56);
+
+    // 阴影层（偏移 2,-2，深蓝）
+    const logoShadowNode = new Node("runtime_topbar_logo_shadow");
+    logoShadowNode.setParent(logoRoot);
+    logoShadowNode.setPosition(2, -2, 0);
+    logoShadowNode.addComponent(UITransform).setContentSize(240, 46);
+    const logoShadowL = logoShadowNode.addComponent(Label);
+    logoShadowL.string = "动感桌球";
+    logoShadowL.fontSize = 32;
+    logoShadowL.useSystemFont = true;
+    logoShadowL.horizontalAlign = Label.HorizontalAlign.CENTER;
+    logoShadowL.color = new Color(0, 20, 60, 200);
+
+    // 主体文字（电光蓝白）
+    const logoMainNode = new Node("runtime_topbar_logo_main");
+    logoMainNode.setParent(logoRoot);
+    logoMainNode.setPosition(0, 0, 0);
+    logoMainNode.addComponent(UITransform).setContentSize(240, 46);
+    const logoMainL = logoMainNode.addComponent(Label);
+    logoMainL.string = "动感桌球";
+    logoMainL.fontSize = 32;
+    logoMainL.useSystemFont = true;
+    logoMainL.horizontalAlign = Label.HorizontalAlign.CENTER;
+    logoMainL.color = new Color(160, 232, 255, 255);
+
+    // 金色装饰下划线
+    const logoLineNode = new Node("runtime_topbar_logo_line");
+    logoLineNode.setParent(logoRoot);
+    logoLineNode.setPosition(0, -22, 0);
+    logoLineNode.addComponent(UITransform).setContentSize(176, 3);
+    const logoLineG = logoLineNode.addComponent(Graphics);
+    logoLineG.fillColor = new Color(255, 196, 52, 230);
+    logoLineG.rect(-88, -1.5, 176, 3);
+    logoLineG.fill();
+
+    // 呼吸光感
+    const logoOp = logoMainNode.getComponent(UIOpacity) || logoMainNode.addComponent(UIOpacity);
+    tween(logoOp).to(1.6, { opacity: 210 }).to(1.6, { opacity: 255 }).union().repeatForever().start();
 
     // ── 右侧功能区统一布局（从右往左，间距12px）──────────────────
     // 赛季入口 / 排行榜 / 商城 / 金币
@@ -1949,8 +2059,8 @@ function createTopBar(host: any, indexNode: Node) {
     // 金币数量（上移4px给副行腾空间）
     const coinLabel = createLabel(host, bar, "runtime_coin_label", `💰 ${profile.coin}`, coinX, 10, 20, COIN_W - 10);
     coinLabel.color = new Color(220, 255, 170, 255);
-    // 副行：冷却倒计时 或 "可领 +100"
-    const subText = canClaim ? "可领 +100" : `⏱ ${remainMin}m 后可领`;
+    // 副行：冷却倒计时 或 "可领 +N"
+    const subText = canClaim ? `可领 +${FREE_COIN_CLAIM_AMOUNT}` : `⏱ ${remainMin}m 后可领`;
     const subLbl = createLabel(host, bar, "runtime_coin_sub_label", subText, coinX, -10, 13, COIN_W - 10);
     subLbl.color = canClaim ? new Color(255, 220, 80, 230) : new Color(160, 190, 160, 170);
     // 整个面板可点击
@@ -1965,7 +2075,7 @@ function createTopBar(host: any, indexNode: Node) {
             host.showTips(`冷却中，请 ${mins} 分钟后再领`);
             return;
         }
-        addCoin(100, "home_free_ad_reward");
+        addCoin(FREE_COIN_CLAIM_AMOUNT, "home_free_ad_reward");
         sys.localStorage.setItem(FREE_COIN_LAST_CLAIM_KEY, `${nowTick}`);
         setupHomeScene(host);
     }, host);
@@ -1985,13 +2095,13 @@ function createTopBar(host: any, indexNode: Node) {
 
     createButton(bar, "runtime_season_btn", "赛季", BTN_W, 46, seasonX, 2, () => {
         host.playEffect("btn_press");
-        showRankedSeasonPanel(host, indexNode);
+        showRankedSeasonPanel(host, indexNode, "topbar");
     });
 
     // 排行榜按钮
     createButton(bar, "runtime_rank_btn", "排行榜", BTN_W, 46, rankX, 2, () => {
         host.playEffect("btn_press");
-        showLeaderboardModal(host, indexNode);
+        showLeaderboardModal(host, indexNode, "topbar");
     });
 
     // 新手引导入口（移至标题旁，方便新手快速找到）
@@ -2005,12 +2115,13 @@ function createTopBar(host: any, indexNode: Node) {
     if (tutTopLbl) { tutTopLbl.fontSize = 15; tutTopLbl.color = new Color(160, 200, 255, 210); }
 }
 
-function showRankedSeasonPanel(host: any, indexNode: Node) {
+function showRankedSeasonPanel(host: any, indexNode: Node, source = "unknown") {
     const existing = indexNode.getChildByName("runtime_ranked_season_root");
     if (existing) {
         safeDestroyNode(existing);
         return;
     }
+    trackPanelOpen("ranked_season_panel", source);
 
     const season = getRankedSeasonInfo();
     const root = new Node("runtime_ranked_season_root");
@@ -2045,30 +2156,34 @@ function showRankedSeasonPanel(host: any, indexNode: Node) {
     const fillW = Math.max(12, Math.round(534 * season.progressRatio));
     createPanel(barBg, "runtime_ranked_season_bar_fill", fillW, 8, -(534 - fillW) / 2, 0, new Color(130, 164, 255, 235), 4);
 
-    createLabel(host, panel, "runtime_ranked_season_reward_title", "段位奖励预览", 0, 26, 21, 300).color = new Color(226, 236, 248, 235);
+    createLabel(host, panel, "runtime_ranked_season_reward_title", "段位奖励预览", 0, 34, 21, 300).color = new Color(226, 236, 248, 235);
+    const listArea = createPanel(panel, "runtime_ranked_season_list_area", 590, 248, 0, -88, new Color(10, 20, 38, 180), 14, new Color(96, 138, 220, 60));
+    const rowH = 34;
+    const rowGap = 6;
+    const topY = 248 / 2 - 22;
 
     season.rewards.forEach((reward, index) => {
-        const y = -20 - index * 56;
+        const y = topY - index * (rowH + rowGap);
         const isCurrent = reward.tierId === season.currentTierId;
-        const row = createPanel(panel, `runtime_ranked_season_row_${reward.tierId}`, 590, 46, 0, y,
+        const row = createPanel(listArea, `runtime_ranked_season_row_${reward.tierId}`, 576, rowH, 0, y,
             isCurrent ? new Color(56, 72, 120, 236) : new Color(20, 34, 62, 220),
             12,
             isCurrent ? new Color(255, 210, 90, 180) : new Color(110, 150, 210, 70));
-        const tierLbl = createLabel(host, row, `runtime_ranked_season_row_tier_${reward.tierId}`, reward.tierName, -228, 0, 18, 120);
+        const tierLbl = createLabel(host, row, `runtime_ranked_season_row_tier_${reward.tierId}`, reward.tierName, -220, 0, 16, 110);
         tierLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         tierLbl.color = isCurrent ? new Color(255, 224, 120, 255) : new Color(200, 216, 236, 220);
         const rewardLbl = createLabel(host, row, `runtime_ranked_season_row_reward_${reward.tierId}`,
-            `${reward.rewardTitle}  +${reward.rewardCoin}金币`, -10, 0, 17, 320);
+            `${reward.rewardTitle}  +${reward.rewardCoin}金币`, -10, 0, 15, 310);
         rewardLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         rewardLbl.color = new Color(180, 206, 232, 220);
         const tagLbl = createLabel(host, row, `runtime_ranked_season_row_tag_${reward.tierId}`,
-            isCurrent ? "当前奖励" : season.nextTierName === reward.tierName ? "下一档" : "", 220, 0, 15, 100);
+            isCurrent ? "当前奖励" : season.nextTierName === reward.tierName ? "下一档" : "", 208, 0, 14, 96);
         tagLbl.color = isCurrent ? new Color(255, 220, 90, 255) : new Color(140, 190, 255, 220);
     });
 
     createButton(panel, "runtime_ranked_season_settle", "结算页", 150, 44, -90, -222, () => {
         host.playEffect("btn_press");
-        showRankedSeasonSettlementPanel(host, indexNode);
+        showRankedSeasonSettlementPanel(host, indexNode, "ranked_season_panel");
     });
     createButton(panel, "runtime_ranked_season_close", "关闭", 150, 44, 90, -222, () => {
         host.playEffect("btn_press");
@@ -2076,12 +2191,13 @@ function showRankedSeasonPanel(host: any, indexNode: Node) {
     });
 }
 
-function showRankedSeasonSettlementPanel(host: any, indexNode: Node) {
+function showRankedSeasonSettlementPanel(host: any, indexNode: Node, source = "unknown") {
     const existing = indexNode.getChildByName("runtime_ranked_settlement_root");
     if (existing) {
         safeDestroyNode(existing);
         return;
     }
+    trackPanelOpen("ranked_settlement_panel", source);
 
     const settlement = getRankedSeasonSettlementInfo();
     const root = new Node("runtime_ranked_settlement_root");
@@ -2095,9 +2211,17 @@ function showRankedSeasonSettlementPanel(host: any, indexNode: Node) {
 
     const panel = createPanel(root, "runtime_ranked_settlement_panel", 620, 460, 0, 4, new Color(12, 20, 42, 248), 20, new Color(255, 214, 80, 90));
     createLabel(host, panel, "runtime_ranked_settlement_title", `${settlement.title} 结算页`, 0, 178, 30, 520).color = new Color(255, 220, 90, 255);
-    const subLbl = createLabel(host, panel, "runtime_ranked_settlement_sub",
-        settlement.claimed ? "本赛季结算奖励已领取" : `剩余 ${settlement.daysLeft} 天 · 每赛季仅可领取一次`, 0, 146, 17, 520);
-    subLbl.color = settlement.claimed ? new Color(150, 204, 170, 220) : new Color(166, 196, 228, 220);
+    const subText = settlement.claimed
+        ? "本赛季结算奖励已领取"
+        : settlement.canClaim
+            ? "赛季已结束 · 可领取一次结算奖励"
+            : `剩余 ${settlement.daysLeft} 天 · 赛季结束后可领取`;
+    const subLbl = createLabel(host, panel, "runtime_ranked_settlement_sub", subText, 0, 146, 17, 520);
+    subLbl.color = settlement.claimed
+        ? new Color(150, 204, 170, 220)
+        : settlement.canClaim
+            ? new Color(255, 220, 120, 230)
+            : new Color(166, 196, 228, 220);
 
     const hero = createPanel(panel, "runtime_ranked_settlement_hero", 540, 126, 0, 56, new Color(24, 38, 74, 230), 16, new Color(120, 164, 255, 120));
     const peakLbl = createLabel(host, hero, "runtime_ranked_settlement_peak", `本赛季最高：${settlement.peakTierName} · ${settlement.peakScore}分`, 0, 28, 23, 460);
@@ -2105,12 +2229,16 @@ function showRankedSeasonSettlementPanel(host: any, indexNode: Node) {
     const rewardLbl = createLabel(host, hero, "runtime_ranked_settlement_reward", `结算奖励：${settlement.rewardTitle} +${settlement.rewardCoin}金币`, 0, -8, 20, 480);
     rewardLbl.color = new Color(255, 220, 100, 255);
     const stateLbl = createLabel(host, hero, "runtime_ranked_settlement_state",
-        settlement.claimed ? "状态：已领取" : "状态：待领取", 0, -40, 16, 260);
-    stateLbl.color = settlement.claimed ? new Color(140, 230, 160, 230) : new Color(160, 204, 255, 220);
+        settlement.claimed ? "状态：已领取" : settlement.canClaim ? "状态：可领取" : "状态：未到领取时间", 0, -40, 16, 260);
+    stateLbl.color = settlement.claimed
+        ? new Color(140, 230, 160, 230)
+        : settlement.canClaim
+            ? new Color(255, 220, 120, 230)
+            : new Color(160, 204, 255, 220);
 
     const noteLines = [
         "1. 结算按本赛季最高积分段位计算",
-        "2. 本地版本仅记录当前赛季结算",
+        "2. 仅支持领取最近一个已结束赛季的奖励",
         "3. 领取后金币立即到账",
     ];
     noteLines.forEach((text, index) => {
@@ -2118,24 +2246,30 @@ function showRankedSeasonSettlementPanel(host: any, indexNode: Node) {
         noteLbl.color = new Color(154, 182, 210, 205);
     });
 
-    const claimText = settlement.claimed ? "已领取" : `领取 +${settlement.rewardCoin}`;
-    createButton(panel, "runtime_ranked_settlement_claim", claimText, 180, 48, -100, -168, () => {
+    // Top-right close button (X), doesn't overlap content
+    createButton(panel, "runtime_ranked_settlement_close", "✕", 44, 44, 276, 194, () => {
+        host.playEffect("btn_press");
+        safeDestroyNode(root);
+    });
+
+    const claimText = settlement.claimed ? "已领取" : settlement.canClaim ? `领取 +${settlement.rewardCoin}` : "未到领取时间";
+    createButton(panel, "runtime_ranked_settlement_claim", claimText, 220, 48, 0, -176, () => {
         host.playEffect("btn_press");
         const ret = claimRankedSeasonReward();
         if (!ret.ok) {
-            host.showTips("本赛季奖励已领取");
+            if (ret.reason === "already_claimed") host.showTips("本赛季奖励已领取");
+            else if (ret.reason === "season_not_finished") host.showTips("赛季未结束，暂不可领取");
+            else host.showTips("领取失败，请稍后重试");
+            trackSeasonRewardClaim(false, ret.reason || "failed", ret.settlement?.seasonId || settlement.seasonId, ret.settlement?.rewardCoin || settlement.rewardCoin);
             safeDestroyNode(root);
-            showRankedSeasonSettlementPanel(host, indexNode);
+            showRankedSeasonSettlementPanel(host, indexNode, "claim_failed_refresh");
             return;
         }
+        trackSeasonRewardClaim(true, "claimed", ret.settlement.seasonId, ret.settlement.rewardCoin);
         host.showTips(`赛季奖励到账：${ret.settlement.rewardTitle} +${ret.settlement.rewardCoin}金币`);
         safeDestroyNode(root);
         setupHomeScene(host);
-        showRankedSeasonSettlementPanel(host, indexNode);
-    });
-    createButton(panel, "runtime_ranked_settlement_close", "关闭", 150, 48, 110, -168, () => {
-        host.playEffect("btn_press");
-        safeDestroyNode(root);
+        showRankedSeasonSettlementPanel(host, indexNode, "claim_success_refresh");
     });
 }
 
@@ -2143,7 +2277,7 @@ function createDashboardPanel(host: any, indexNode: Node) {
     const profile = loadProfile();
     const growth = getGrowthSnapshot();
     // 右栏：玩家面板 460×580，紧贴顶栏下方居右
-    const panel = createPanel(indexNode, "runtime_growth_panel", 460, 580, 330, -8, new Color(14, 32, 58, 228), 18, new Color(255, 255, 255, 44));
+    const panel = createPanel(indexNode, "runtime_growth_panel", 460, 580, 330, -28, new Color(14, 32, 58, 228), 18, new Color(255, 255, 255, 44));
 
     // ── 个人资料区 ──────────────────────────────────────────────────
     // 头像 x=-165 radius=26 → 右边缘=-139；文字左边缘留6px → 从-133开始，width=220 → 中心=-23
@@ -2158,7 +2292,7 @@ function createDashboardPanel(host: any, indexNode: Node) {
     const winStreak = profile.winStreak || 0;
     const streakText = winStreak >= 3 ? ` 🔥连胜${winStreak}` : winStreak > 0 ? ` 连胜${winStreak}` : "";
     const subLabel = createLabel(host, panel, "runtime_profile_sub",
-        `Lv.${profile.level}  ${profile.cueName}${streakText}`, -23, 241, 15, 220);
+        `${profile.cueName}${streakText}`, -23, 241, 15, 220);
     subLabel.horizontalAlign = Label.HorizontalAlign.LEFT;
     subLabel.color = winStreak >= 3 ? new Color(255, 214, 80, 255) : new Color(182, 212, 238, 255);
 
@@ -2175,14 +2309,19 @@ function createDashboardPanel(host: any, indexNode: Node) {
         tween(editOp).to(0.9, { opacity: 180 }).to(0.9, { opacity: 255 }).union().repeatForever().start();
     }
 
-    // ── 经验条 ─────────────────────────────────────────────────────
-    const xpBarWidth = 400;
-    const xpBarBg = createPanel(panel, "runtime_growth_xp_bg", xpBarWidth, 14, 0, 213, new Color(8, 18, 32, 220), 7, new Color(255, 255, 255, 50));
-    const xpFillWidth = Math.max(8, Math.round((xpBarWidth - 6) * growth.xpRatio));
-    createPanel(xpBarBg, "runtime_growth_xp_fill", xpFillWidth, 8, -(xpBarWidth - xpFillWidth) / 2 + 1, 0, new Color(98, 201, 120, 230), 5);
-    const xpLabel = createLabel(host, panel, "runtime_growth_xp_text", `Lv.${growth.level}  ${growth.xp} / ${growth.xpNeed} 经验`, 0, 196, 16, 380);
-    xpLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
-    xpLabel.color = new Color(160, 194, 222, 200);
+    // ── 段位与积分 ──────────────────────────────────────────────────
+    const rankedScore = getRankedScore();
+    const rankedTier = getRankedTierDef(rankedScore);
+    const hx = rankedTier.color.replace("#", "");
+    const rankedInfoLbl = createLabel(host, panel, "runtime_profile_ranked",
+        `${rankedTier.name}  ·  ${rankedScore}分`, -23, 218, 16, 220);
+    rankedInfoLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
+    rankedInfoLbl.color = new Color(
+        parseInt(hx.substring(0, 2), 16),
+        parseInt(hx.substring(2, 4), 16),
+        parseInt(hx.substring(4, 6), 16),
+        255,
+    );
 
     // ── 统计行 ─────────────────────────────────────────────────────
     const statsLabel = createLabel(host, panel, "runtime_growth_stats_text",
@@ -2216,9 +2355,10 @@ function createDashboardPanel(host: any, indexNode: Node) {
         const ret = claimDailyLoginReward();
         if (!ret.ok) { host.showTips("今日已签到"); return; }
         const dayNum = (ret as any).dayNum || 1;
+        trackDailySigninClaim(dayNum, ret.rewardCoin || 0, 0);
         host.showTips(dayNum === 7
             ? `🎁 连签7天大奖：+${ret.rewardCoin}金币！`
-            : `签到 Day${dayNum}：+${ret.rewardCoin}金币 +${ret.rewardXp}经验`);
+            : `签到 Day${dayNum}：+${ret.rewardCoin}金币`);
         setupHomeScene(host);
     });
     if (!calData.dailySigned) {
@@ -2422,7 +2562,7 @@ function createDashboardPanel(host: any, indexNode: Node) {
     const missionBtnText = claimableMission ? `任务(${growth.claimableMissionCount})` : "任务中心";
     const missionBtn = createButton(panel, "runtime_growth_mission_btn", missionBtnText, 178, 36, -103, -90, () => {
         host.playEffect("btn_press");
-        showDailyMissionPanel(host, indexNode);
+        showDailyMissionPanel(host, indexNode, "growth_panel");
     });
     if (claimableMission) {
         drawRoundRect(missionBtn, 178, 36, 12, new Color(80, 46, 8, 240), new Color(248, 168, 40, 255));
@@ -2438,23 +2578,22 @@ function createDashboardPanel(host: any, indexNode: Node) {
     const achLbl = achBtn.getChildByName("runtime_growth_ach_btn_label")?.getComponent(Label);
     if (achLbl) achLbl.color = new Color(255, 234, 160, 255);
 
-    // ── 活动入口 ──────────────────────────────────────────────────
+    // ── 活动 + 补给 同排 ──────────────────────────────────────────
     const activeEvents = getActiveActivities();
     const hasEvents = activeEvents.length > 0;
-    const actBtnText = hasEvents ? `活动加成(${activeEvents.length})` : "活动加成";
-    const actBtn = createButton(panel, "runtime_growth_act_btn", actBtnText, 360, 36, 0, -150, () => {
+    const actBtnText = hasEvents ? `活动(${activeEvents.length})` : "活动";
+    const actBtn = createButton(panel, "runtime_growth_act_btn", actBtnText, 178, 36, -103, -150, () => {
         host.playEffect("btn_press");
-        showActivityPanel(host, indexNode);
+        showActivityPanel(host, indexNode, "growth_panel");
     });
-    drawRoundRect(actBtn, 360, 36, 12, new Color(20, 52, 30, 240), new Color(60, 180, 80, 200));
+    drawRoundRect(actBtn, 178, 36, 12, new Color(20, 52, 30, 240), new Color(60, 180, 80, 200));
     const actBtnLbl = actBtn.getChildByName("runtime_growth_act_btn_label")?.getComponent(Label);
     if (actBtnLbl) actBtnLbl.color = hasEvents ? new Color(160, 255, 140, 255) : new Color(160, 220, 160, 200);
 
-    // 红点提示
     if (hasEvents) {
         const dotNode = new Node("runtime_act_red_dot");
         dotNode.setParent(actBtn);
-        dotNode.setPosition(168, 14, 0);
+        dotNode.setPosition(78, 14, 0);
         dotNode.addComponent(UITransform).setContentSize(16, 16);
         const dotG = dotNode.addComponent(Graphics);
         dotG.fillColor = new Color(255, 60, 60, 255);
@@ -2462,20 +2601,9 @@ function createDashboardPanel(host: any, indexNode: Node) {
         dotG.fill();
     }
 
-    mkDiv("runtime_dash_div3", -176);
-
-    // ── 台面主题 + 幸运转盘 入口 ─────────────────────────────────
-    const themeBtn = createButton(panel, "runtime_dash_theme_btn", "台面主题", 178, 36, -103, -208, () => {
-        host.playEffect("btn_press");
-        showTableThemePanel(host, indexNode);
-    });
-    drawRoundRect(themeBtn, 178, 36, 12, new Color(14, 48, 68, 240), new Color(60, 180, 220, 200));
-    const themeBtnLbl = themeBtn.getChildByName("runtime_dash_theme_btn_label")?.getComponent(Label);
-    if (themeBtnLbl) themeBtnLbl.color = new Color(160, 230, 255, 255);
-
     const spinInfo = getSpinInfo();
-    const spinBtnText = spinInfo.remaining > 0 ? `补给(${spinInfo.remaining})` : "补给转盘";
-    const spinBtn = createButton(panel, "runtime_dash_spin_btn", spinBtnText, 178, 36, 103, -208, () => {
+    const spinBtnText = spinInfo.remaining > 0 ? `补给(${spinInfo.remaining})` : "补给";
+    const spinBtn = createButton(panel, "runtime_dash_spin_btn", spinBtnText, 178, 36, 103, -150, () => {
         host.playEffect("btn_press");
         showSpinWheelPanel(host, indexNode);
     });
@@ -2490,7 +2618,7 @@ function createDashboardPanel(host: any, indexNode: Node) {
             ? "先领奖励"
             : "先开一局";
     const matchSummary = `今日节奏：${dailyFocus}  ·  总局 ${profile.totalMatches || 0}  ·  最高${profile.bestWinStreak || 0}连胜`;
-    const summaryLbl = createLabel(host, panel, "runtime_dash_summary", matchSummary, 0, -262, 16, 380);
+    const summaryLbl = createLabel(host, panel, "runtime_dash_summary", matchSummary, 0, -208, 16, 380);
     summaryLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
     summaryLbl.color = new Color(132, 166, 198, 172);
 
@@ -2534,7 +2662,7 @@ function showTableThemePanel(host: any, indexNode: Node) {
         const cy = startY - row * (cardH + gapY);
         const owned = profile.ownedTableThemes.indexOf(theme.id) >= 0;
         const isEquipped = theme.id === equipped;
-        const levelLocked = theme.unlockLevel ? profile.level < theme.unlockLevel : false;
+        const levelLocked = false;
 
         const border = isEquipped ? new Color(100, 255, 160, 255)
             : owned ? new Color(100, 180, 255, 120)
@@ -2659,7 +2787,7 @@ function showSpinWheelPanel(host: any, indexNode: Node) {
         const sliceBg = sliceColors[i % sliceColors.length];
         const row = createPanel(panel, `runtime_spin_prize_${i}`, 440, 36, 0, py, sliceBg, 8);
         const lbl = createLabel(host, row, `runtime_spin_prize_lbl_${i}`,
-            `${prize.label}  +${prize.coin}金币  +${prize.xp}经验`, 0, 0, 17, 400);
+            `${prize.label}  +${prize.coin}金币`, 0, 0, 17, 400);
         lbl.color = new Color(255, 255, 255, 230);
         rowNodes.push(row);
     });
@@ -2727,7 +2855,7 @@ function showSpinWheelPanel(host: any, indexNode: Node) {
         if (btnLbl) btnLbl.string = "转盘中...";
 
         const len = prizes.length;
-        const targetIdxRaw = prizes.findIndex((x) => x.label === p.label && x.coin === p.coin && x.xp === p.xp);
+        const targetIdxRaw = prizes.findIndex((x) => x.label === p.label && x.coin === p.coin);
         const targetIdx = targetIdxRaw >= 0 ? targetIdxRaw : 0;
         const rounds = 2 + Math.floor(Math.random() * 2); // 2~3 圈
         const totalSteps = rounds * len + targetIdx;
@@ -2739,7 +2867,7 @@ function showSpinWheelPanel(host: any, indexNode: Node) {
             setActiveRow(idx);
             if (step >= totalSteps) {
                 setActiveRow(targetIdx);
-                host.showTips(`${p.label}：+${p.coin}金币 +${p.xp}经验`);
+                host.showTips(`${p.label}：+${p.coin}金币`);
                 spinning = false;
                 setTimeout(() => {
                     if (!root.isValid) return;
@@ -2911,10 +3039,13 @@ function createModeCard(host: any, parent: Node, mode: ModeDef, x: number, y: nu
     const textNodeX = textAreaLeft + textAreaW / 2;
 
     const titleFontSize = isNarrow ? 34 : 40;
-    const title = createLabel(host, card, `runtime_mode_title_${mode.key}`, mode.title, textNodeX, isNarrow ? 24 : 18, titleFontSize, textAreaW);
+    const titleY = isNarrow ? Math.round(h * 0.24) : 18;
+    const subY = isNarrow ? Math.round(h * 0.06) - 10 : -22;
+    const rewardY = isNarrow ? -h / 2 + 16 : -34;
+    const title = createLabel(host, card, `runtime_mode_title_${mode.key}`, mode.title, textNodeX, titleY, titleFontSize, textAreaW);
     title.horizontalAlign = Label.HorizontalAlign.LEFT;
 
-    const sub = createLabel(host, card, `runtime_mode_sub_${mode.key}`, mode.subtitle, textNodeX, isNarrow ? -4 : -22, isNarrow ? 17 : 20, textAreaW);
+    const sub = createLabel(host, card, `runtime_mode_sub_${mode.key}`, mode.subtitle, textNodeX, subY, isNarrow ? 16 : 20, textAreaW);
     sub.horizontalAlign = Label.HorizontalAlign.LEFT;
     sub.color = new Color(210, 235, 255, 200);
 
@@ -2930,7 +3061,7 @@ function createModeCard(host: any, parent: Node, mode: ModeDef, x: number, y: nu
 
     // 奖励文字（窄卡放在subtitle下方，宽卡右对齐右侧）
     const rewardText = isNarrow
-        ? createLabel(host, card, `runtime_mode_reward_text_${mode.key}`, mode.rewardHint, textNodeX, -34, 15, textAreaW)
+        ? createLabel(host, card, `runtime_mode_reward_text_${mode.key}`, mode.rewardHint, textNodeX, rewardY, 15, textAreaW)
         : createLabel(host, card, `runtime_mode_reward_text_${mode.key}`, mode.rewardHint, 316, -34, 19, 190);
     rewardText.color = new Color(210, 235, 250, 210);
     rewardText.horizontalAlign = isNarrow ? Label.HorizontalAlign.LEFT : Label.HorizontalAlign.RIGHT;
@@ -2953,7 +3084,7 @@ function createModeCard(host: any, parent: Node, mode: ModeDef, x: number, y: nu
     card.on(NodeEventType.TOUCH_CANCEL, restoreCardScale);
 
     card.on(Button.EventType.CLICK, () => {
-        beginModeMatch(host, mode.key);
+        beginModeMatch(host, mode.key, "home_mode_card");
     });
 
     // 排位赛专属：底部显示段位+积分+入场费（替代通用rewardHint）
@@ -2963,7 +3094,7 @@ function createModeCard(host: any, parent: Node, mode: ModeDef, x: number, y: nu
         const tierDef = getRankedTierDef(rs);
         const rankedInfoLbl = createLabel(host, card, `runtime_mode_ranked_info_${mode.key}`,
             `${tierDef.name} · ${rs}分 · 入场${tierDef.entryFee}金币 · 胜+${tierDef.winReward}`,
-            textNodeX, -34, 15, textAreaW);
+            textNodeX, rewardY, 15, textAreaW);
         rankedInfoLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         rankedInfoLbl.color = new Color(200, 180, 255, 230);
     }
@@ -2982,6 +3113,7 @@ function createModeCard(host: any, parent: Node, mode: ModeDef, x: number, y: nu
         const pillGroupCenterX = isNarrow ? textAreaLeft + pillGroupW / 2 - 8 : 60;
         const pillStartX = pillGroupCenterX - pillGroupW / 2 + pillW / 2;
 
+        const pillNodeMap = new Map<string, Node>();
         diffDefs.forEach((d, i) => {
             const pillX = pillStartX + i * (pillW + pillGap);
             const pillNode = new Node(`runtime_diff_pill_${d.key}`);
@@ -3014,10 +3146,32 @@ function createModeCard(host: any, parent: Node, mode: ModeDef, x: number, y: nu
             const btn = pillNode.addComponent(Button);
             btn.transition = Button.Transition.SCALE;
             btn.duration = 0.08;
+            pillNodeMap.set(d.key, pillNode);
             pillNode.on(Button.EventType.CLICK, (evt: any) => {
                 evt.propagationStopped = true;
                 saveSelectedDifficulty(d.key);
-                beginModeMatch(host, mode.key);
+                // 更新所有 pill 视觉状态（active/inactive），不进入游戏
+                diffDefs.forEach((pd) => {
+                    const pNode = pillNodeMap.get(pd.key);
+                    if (!pNode) return;
+                    const isNow = pd.key === d.key;
+                    const pLbl = pNode.getChildByName(`runtime_diff_lbl_${pd.key}`)?.getComponent(Label);
+                    if (pLbl) {
+                        pLbl.string = isNow ? `● ${pd.label}` : pd.label;
+                        pLbl.color = isNow ? new Color(255, 255, 255, 255) : new Color(160, 185, 210, 200);
+                    }
+                    const pg = pNode.getComponent(Graphics);
+                    if (pg) {
+                        pg.clear();
+                        pg.fillColor = isNow ? pd.fill : new Color(10, 20, 36, 180);
+                        pg.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 14);
+                        pg.fill();
+                        pg.lineWidth = isNow ? 2 : 1;
+                        pg.strokeColor = isNow ? pd.stroke : new Color(80, 110, 150, 100);
+                        pg.roundRect(-pillW / 2, -pillH / 2, pillW, pillH, 14);
+                        pg.stroke();
+                    }
+                });
             });
         });
     }
@@ -3328,7 +3482,6 @@ function ensureGameplayIdentityBar(host: any, playNode: Node) {
     const playerInfo = {
         nickname: playerNickname,
         avatarStyle: profile.avatarStyle || "ocean",
-        level: Math.max(1, Number(profile.level || 1)),
         cueName: profile.cueName || "标准球杆",
     };
 
@@ -3348,7 +3501,7 @@ function ensureGameplayIdentityBar(host: any, playNode: Node) {
     pName.horizontalAlign = Label.HorizontalAlign.LEFT;
     pName.color = new Color(242, 250, 255, 255);
     // 第二行：经典8球显示胜率，其余模式显示最高记录
-    let pMetaText = `Lv.${playerInfo.level}｜${playerInfo.cueName}`;
+    let pMetaText = playerInfo.cueName;
     if (selectedMode === "classic8") {
         const totalMatches = Number(profile.totalMatches || 0);
         const totalWins = Number(profile.totalWins || 0);
@@ -3356,10 +3509,10 @@ function ensureGameplayIdentityBar(host: any, playNode: Node) {
         pMetaText = `胜率 ${winRateStr}｜${totalWins}胜${totalMatches - totalWins}负`;
     } else if (selectedMode === "timeRush") {
         const best = profile.timeRushBestScore || 0;
-        pMetaText = `最高 ${best > 0 ? best + "分" : "--"}｜Lv.${playerInfo.level}`;
+        pMetaText = `最高 ${best > 0 ? best + "分" : "--"}`;
     } else {
         const bestLevel = profile.trickBestLevel || 0;
-        pMetaText = `最高通关 ${bestLevel > 0 ? "第" + bestLevel + "关" : "--"}｜Lv.${playerInfo.level}`;
+        pMetaText = `最高通关 ${bestLevel > 0 ? "第" + bestLevel + "关" : "--"}`;
     }
     const pMeta = createLabel(host, playerCard, "runtime_gp_player_meta", pMetaText, GP_TEXT_X, -13, 15, GP_TEXT_W);
     pMeta.horizontalAlign = Label.HorizontalAlign.LEFT;
@@ -3368,18 +3521,24 @@ function ensureGameplayIdentityBar(host: any, playNode: Node) {
 
     if (selectedMode === "classic8" || selectedMode === "obstacle" || selectedMode === "ranked") {
         // 经典8球 / 障碍台：右侧 AI 卡 + 中间 VS 徽标
-        const aiInfo = {
-            nickname: "AI陪练",
-            avatarStyle: "violet",
-            level: Math.max(1, playerInfo.level + 1),
-            cueName: "战术球杆",
-        };
+        let aiInfo: { nickname: string; avatarStyle: string; cueName: string; score?: number };
+        if (selectedMode === "ranked") {
+            const rs = loadProfile().rankedScore || 1000;
+            const tier = getRankedTierDef(rs);
+            const fakeOpp = generateFakeOpponent(tier);
+            aiInfo = { nickname: fakeOpp.nickname, avatarStyle: fakeOpp.avatarStyle, cueName: fakeOpp.cueName, score: fakeOpp.score };
+        } else {
+            aiInfo = { nickname: "AI陪练", avatarStyle: "violet", cueName: "战术球杆" };
+        }
+        host.runtimeOpponentName = aiInfo.nickname;
+        host.runtimeOpponentCueName = aiInfo.cueName;
         const aiCard = createPanel(bar, "runtime_gp_ai_card", CARD_W, CARD_H, 295, CARD_Y, new Color(15, 34, 58, 228), 14, new Color(255, 255, 255, 72));
         createAvatarBadge(host, aiCard, "runtime_gp_ai_avatar", aiInfo, -98, 0, 50);
         const aiName = createLabel(host, aiCard, "runtime_gp_ai_name", aiInfo.nickname, GP_TEXT_X, 13, 21, GP_TEXT_W);
         aiName.horizontalAlign = Label.HorizontalAlign.LEFT;
         aiName.color = new Color(242, 250, 255, 255);
-        const aiMeta = createLabel(host, aiCard, "runtime_gp_ai_meta", `Lv.${aiInfo.level}｜${aiInfo.cueName}`, GP_TEXT_X, -13, 15, GP_TEXT_W);
+        const aiMetaText = selectedMode === "ranked" && aiInfo.score != null ? `${aiInfo.score}分` : aiInfo.cueName;
+        const aiMeta = createLabel(host, aiCard, "runtime_gp_ai_meta", aiMetaText, GP_TEXT_X, -13, 15, GP_TEXT_W);
         aiMeta.horizontalAlign = Label.HorizontalAlign.LEFT;
         aiMeta.color = new Color(187, 220, 255, 255);
         host.runtimeAiTurnMark = createPanel(aiCard, "runtime_gp_ai_turn", 12, 12, 112, 0, new Color(89, 229, 129, 245), 6);
@@ -3390,6 +3549,8 @@ function ensureGameplayIdentityBar(host: any, playNode: Node) {
     } else {
         // 限时冲刺 / 技巧挑战：右侧改为本模式个人战绩卡
         host.runtimeAiTurnMark = null;
+        host.runtimeOpponentName = "";
+        host.runtimeOpponentCueName = "";
 
         let statTitle = "个人战绩";
         let statLine1 = "";
@@ -3403,7 +3564,7 @@ function ensureGameplayIdentityBar(host: any, playNode: Node) {
             // trickShot
             const bestLevel = profile.trickBestLevel || 0;
             statLine1 = `最高通关：${bestLevel > 0 ? "第 " + bestLevel + " 关" : "暂无记录"}`;
-            statLine3 = `等级：Lv.${playerInfo.level}`;
+            statLine3 = "";
         }
 
         const statsCard = createPanel(bar, "runtime_gp_stats_card", CARD_W, CARD_H, 295, CARD_Y, new Color(15, 34, 58, 228), 14, new Color(255, 255, 255, 72));
@@ -3414,24 +3575,45 @@ function ensureGameplayIdentityBar(host: any, playNode: Node) {
         iconLabel.color = new Color(255, 220, 80, 255);
 
         // 右侧文字区（三行紧凑排列）
-        const titleLbl = createLabel(host, statsCard, "runtime_gp_stats_title", statTitle, -38, 20, 16, 160);
+        const statTextX = 42;
+        const statTextW = 168;
+        const titleLbl = createLabel(host, statsCard, "runtime_gp_stats_title", statTitle, statTextX, 20, 16, statTextW);
         titleLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         titleLbl.color = new Color(255, 215, 60, 255);
+        titleLbl.enableWrapText = false;
+        titleLbl.overflow = Label.Overflow.CLAMP;
+        const titleUi = titleLbl.node.getComponent(UITransform);
+        if (titleUi) titleUi.setContentSize(statTextW, 22);
 
-        const line1Lbl = createLabel(host, statsCard, "runtime_gp_stats_l1", statLine1, -38, 2, 14, 160);
+        const line1Lbl = createLabel(host, statsCard, "runtime_gp_stats_l1", statLine1, statTextX, 2, 13, statTextW);
         line1Lbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         line1Lbl.color = new Color(210, 235, 255, 255);
+        line1Lbl.enableWrapText = false;
+        line1Lbl.overflow = Label.Overflow.CLAMP;
+        line1Lbl.lineHeight = 16;
+        const line1Ui = line1Lbl.node.getComponent(UITransform);
+        if (line1Ui) line1Ui.setContentSize(statTextW, 20);
 
-        const line2Lbl = createLabel(host, statsCard, "runtime_gp_stats_l2", statLine2, -38, -14, 13, 160);
+        const line2Lbl = createLabel(host, statsCard, "runtime_gp_stats_l2", statLine2, statTextX, -14, 12, statTextW);
         line2Lbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         line2Lbl.color = new Color(170, 205, 240, 200);
+        line2Lbl.enableWrapText = false;
+        line2Lbl.overflow = Label.Overflow.CLAMP;
+        line2Lbl.lineHeight = 15;
+        const line2Ui = line2Lbl.node.getComponent(UITransform);
+        if (line2Ui) line2Ui.setContentSize(statTextW, 20);
 
-        const line3Lbl = createLabel(host, statsCard, "runtime_gp_stats_l3", statLine3, -38, -28, 13, 160);
+        const line3Lbl = createLabel(host, statsCard, "runtime_gp_stats_l3", statLine3, statTextX, -30, 12, statTextW);
         line3Lbl.horizontalAlign = Label.HorizontalAlign.LEFT;
         line3Lbl.color = new Color(140, 180, 220, 170);
+        line3Lbl.enableWrapText = false;
+        line3Lbl.overflow = Label.Overflow.CLAMP;
+        line3Lbl.lineHeight = 15;
+        const line3Ui = line3Lbl.node.getComponent(UITransform);
+        if (line3Ui) line3Ui.setContentSize(statTextW, 20);
     }
 
-    createGameLogo(bar, "runtime_gp_logo", 0, 346, 268, 62);
+    createGameLogo(bar, "runtime_gp_logo", 0, 332, 268, 62);
 }
 
 // 各模式台面覆盖色 [R, G, B, A]
@@ -3460,28 +3642,77 @@ function applyModeTableTheme(host: any) {
     safeDestroyNode(old);
 
     const mode = (loadProfile().selectedMode || "classic8") as string;
-    let [r, g, b, a] = MODE_FELT_OVERLAY[mode] ?? [0, 0, 0, 0];
+    const [modeR, modeG, modeB, modeA] = MODE_FELT_OVERLAY[mode] ?? [0, 0, 0, 0];
+    const themeDef = getEquippedTableTheme();
+    const hasCustomTheme = themeDef.id !== "classic";
+    const clamp255 = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+    const liftThemeForReadability = (rr: number, gg: number, bb: number) => {
+        // 台面底图偏绿，直接乘色会让红/紫/黑主题严重发暗；这里先提亮再做覆盖。
+        let r0 = clamp255(rr * 0.78 + 44);
+        let g0 = clamp255(gg * 0.78 + 44);
+        let b0 = clamp255(bb * 0.78 + 44);
+        const luma = 0.299 * r0 + 0.587 * g0 + 0.114 * b0;
+        if (luma < 96) {
+            const d = 96 - luma;
+            r0 = clamp255(r0 + d);
+            g0 = clamp255(g0 + d);
+            b0 = clamp255(b0 + d);
+        }
+        return [r0, g0, b0] as [number, number, number];
+    };
 
-    // 经典模式下使用玩家选择的台面主题色
-    if (a === 0) {
-        const themeDef = getEquippedTableTheme();
-        if (themeDef.id !== "classic") {
-            r = themeDef.feltColor.r;
-            g = themeDef.feltColor.g;
-            b = themeDef.feltColor.b;
-            a = 140;
+    const feltNode = table.getChildByPath("table") || table;
+    // 台面主 Sprite 做轻量偏色兜底：即便覆盖层失效，也要能看见主题变化。
+    const feltSprite =
+        feltNode.getComponent(Sprite)
+        || table.getComponent(Sprite)
+        || null;
+    if (feltSprite) {
+        if (hasCustomTheme) {
+            const [tr, tg, tb] = liftThemeForReadability(themeDef.feltColor.r, themeDef.feltColor.g, themeDef.feltColor.b);
+            const tintMix = 0.38; // 保持底图亮度，同时体现主题色
+            feltSprite.color = new Color(
+                clamp255(255 * (1 - tintMix) + tr * tintMix),
+                clamp255(255 * (1 - tintMix) + tg * tintMix),
+                clamp255(255 * (1 - tintMix) + tb * tintMix),
+                255,
+            );
+        } else {
+            feltSprite.color = new Color(255, 255, 255, 255);
+        }
+    }
+
+    // 叠加覆盖层：自定义主题优先，模式色作为轻量混合，不再压暗台面。
+    let r = modeR;
+    let g = modeG;
+    let b = modeB;
+    let a = modeA;
+    if (hasCustomTheme) {
+        const [tr, tg, tb] = liftThemeForReadability(themeDef.feltColor.r, themeDef.feltColor.g, themeDef.feltColor.b);
+        if (modeA > 0) {
+            // 主题色优先，模式色只做轻微氛围叠加，避免“看起来都一个颜色”。
+            r = clamp255(tr * 0.88 + modeR * 0.12);
+            g = clamp255(tg * 0.88 + modeG * 0.12);
+            b = clamp255(tb * 0.88 + modeB * 0.12);
+            a = Math.max(108, Math.round(modeA * 0.55 + 72));
+        } else {
+            r = tr;
+            g = tg;
+            b = tb;
+            a = 116;
         }
     }
     if (a === 0) return;
 
-    const tableUI = table.getComponent(UITransform);
+    const tableUI = feltNode.getComponent(UITransform) || table.getComponent(UITransform);
     const w = tableUI?.width ?? 800;
     const h = tableUI?.height ?? 640;
 
     const overlay = new Node("runtime_felt_overlay");
-    overlay.setParent(table);
+    overlay.setParent(feltNode);
     overlay.setPosition(0, 0, 0);
     overlay.addComponent(UITransform).setContentSize(w, h);
+    overlay.setSiblingIndex(feltNode.children.length - 1);
     const gfx = overlay.addComponent(Graphics);
     gfx.fillColor = new Color(r, g, b, a);
     gfx.rect(-w / 2, -h / 2, w, h);
@@ -3545,9 +3776,10 @@ function ensureGameplayTableLogo(host: any) {
     }, 120);
 }
 
-function showActivityPanel(host: any, indexNode: Node) {
+function showActivityPanel(host: any, indexNode: Node, source = "unknown") {
     const existingRoot = indexNode.getChildByName("runtime_act_panel_root");
     if (existingRoot) { safeDestroyNode(existingRoot); return; }
+    trackPanelOpen("activity_panel", source);
 
     const activities = getActiveActivities();
 
@@ -3616,7 +3848,7 @@ function showActivityPanel(host: any, indexNode: Node) {
 }
 
 // ── 障碍台：关卡布局系统 ─────────────────────────────────────────────────────
-// 3种预设布局 + 矩形墙壁障碍 + 难度缩放
+// 3种预设布局 + 矩形墙壁障碍 + 难度缩放（整体调弱版）
 
 type ObstaclePiece = {
     type: "pillar" | "bouncer" | "wall";
@@ -3681,7 +3913,10 @@ const OBSTACLE_LAYOUTS: ObstacleLayout[] = [
     },
 ];
 
-const OBSTACLE_R = 26;
+const OBSTACLE_R = 20;
+const OBSTACLE_SAFE_RADIUS = 58;
+const OBSTACLE_WALL_LENGTH_SCALE = 0.72;
+const OBSTACLE_WALL_THICKNESS_SCALE = 0.82;
 
 function spawnObstacles(host: any, playNode: Node) {
     const old = playNode.getChildByName("runtime_obstacle_root");
@@ -3698,28 +3933,66 @@ function spawnObstacles(host: any, playNode: Node) {
     const hw = aabb.halfExtents.x;
     const hh = aabb.halfExtents.y;
 
-    // 随机选择布局
-    const layoutIdx = Math.floor(Math.random() * OBSTACLE_LAYOUTS.length);
-    const layout = OBSTACLE_LAYOUTS[layoutIdx];
+    const diffRaw = loadProfile().selectedDifficulty || "normal";
+    const diff = (diffRaw === "easy" || diffRaw === "hard") ? diffRaw : "normal";
+
+    // 低难度不出最复杂布局，降低“开局被堵死”概率
+    const layoutPool = diff === "easy"
+        ? OBSTACLE_LAYOUTS.slice(0, 1)
+        : diff === "normal"
+            ? OBSTACLE_LAYOUTS.slice(0, 2)
+            : OBSTACLE_LAYOUTS;
+    const layoutIdx = Math.floor(Math.random() * layoutPool.length);
+    const layout = layoutPool[layoutIdx];
     host.obstacleLayoutName = layout.name;
 
-    // 难度决定障碍数量：easy=4, normal=6, hard=全部
-    const diff = loadProfile().selectedDifficulty || "normal";
-    const maxPieces = diff === "easy" ? 4 : diff === "hard" ? layout.pieces.length : 6;
-    const pieces = layout.pieces.slice(0, maxPieces);
+    // 边缘优先：优先取远离中心的障碍；普通难度不刷墙，困难仅少量刷墙
+    const edgeScore = (piece: ObstaclePiece) => Math.abs(piece.rx) * 1.0 + Math.abs(piece.ry) * 0.7;
+    const nonWallPieces = layout.pieces
+        .filter((p) => p.type !== "wall")
+        .slice()
+        .sort((a, b) => edgeScore(b) - edgeScore(a));
+    const wallPieces = layout.pieces
+        .filter((p) => p.type === "wall")
+        .slice()
+        .sort((a, b) => edgeScore(b) - edgeScore(a));
+    const targetNonWall = diff === "easy" ? 2 : diff === "normal" ? 3 : 4;
+    const targetWall = diff === "hard" ? 1 : 0;
+    const pieces = [...nonWallPieces.slice(0, targetNonWall), ...wallPieces.slice(0, targetWall)];
 
     const root = new Node("runtime_obstacle_root");
     root.setParent(playNode);
     root.addComponent(UITransform).setContentSize(10, 10);
 
+    const safePoints: Vec2[] = [
+        // 中路两端预留，避免首杆被完全封死
+        new Vec2(cx - hw * 0.45, cy),
+        new Vec2(cx + hw * 0.25, cy),
+    ];
+    const whiteBase = playNode.getChildByPath("balls/0/base_ball");
+    if (whiteBase) {
+        const wp = whiteBase.getWorldPosition();
+        safePoints.push(new Vec2(wp.x, wp.y));
+    }
+
     pieces.forEach((piece, i) => {
         const wx = cx + piece.rx * hw;
         const wy = cy + piece.ry * hh;
+        const tooCloseToSafePoint = safePoints.some((sp) => Math.hypot(wx - sp.x, wy - sp.y) < OBSTACLE_SAFE_RADIUS);
+        const inCenterLane = Math.abs(wy - cy) < hh * 0.10 && Math.abs(wx - cx) < hw * 0.45;
+        if (tooCloseToSafePoint || (diff !== "hard" && inCenterLane)) return;
 
         if (piece.type === "wall") {
             // 矩形墙壁障碍
-            const wallW = (piece.rw || 0.10) * hw * 2;
-            const wallH = (piece.rh || 0.03) * hh * 2;
+            let wallW = (piece.rw || 0.10) * hw * 2;
+            let wallH = (piece.rh || 0.03) * hh * 2;
+            if (wallW >= wallH) {
+                wallW *= OBSTACLE_WALL_LENGTH_SCALE;
+                wallH *= OBSTACLE_WALL_THICKNESS_SCALE;
+            } else {
+                wallW *= OBSTACLE_WALL_THICKNESS_SCALE;
+                wallH *= OBSTACLE_WALL_LENGTH_SCALE;
+            }
             const name = `runtime_obstacle_wall_${i}`;
             const wall = new Node(name);
             wall.setParent(root);
@@ -3738,7 +4011,7 @@ function spawnObstacles(host: any, playNode: Node) {
                 new Vec2(-hw2,  hh2),
             ];
             col.group = 8;
-            (col as any).restitution = 0.35;
+            (col as any).restitution = 0.25;
 
             const g = wall.addComponent(Graphics);
             const tc = layout.themeColor;
@@ -3767,7 +4040,7 @@ function spawnObstacles(host: any, playNode: Node) {
             const col = ob.addComponent(CircleCollider2D);
             col.radius = OBSTACLE_R;
             col.group = 8;
-            (col as any).restitution = isBouncer ? 0.9 : 0.4;
+            (col as any).restitution = isBouncer ? 0.65 : 0.3;
 
             const g = ob.addComponent(Graphics);
             if (isBouncer) {
@@ -3864,17 +4137,17 @@ function _renderTutorialStep(host: any, indexNode: Node, step: number) {
         },
         {
             title: "🎮 五种游戏模式",
-            lines: ["【经典 8 球】与 AI 对战，清完己方球后打黑 8", "【限时冲刺】60 秒内进球越多分越高", "【技巧挑战】完成固定摆球关卡", "【障碍台】3 种关卡布局，弹射连锁换金币", "【排位赛】4 个段位晋级，越高奖励越丰厚"],
+            lines: ["【经典 8 球】与 AI 对战，清完己方球后打黑 8", "【限时冲刺】75 秒内进球越多分越高", "【技巧挑战】完成固定摆球关卡", "【障碍台】3 种关卡布局，弹射连锁换金币", "【排位赛】6 个段位晋级，越高奖励越丰厚"],
             hl: "modes", cardX: 250,
         },
         {
             title: "🎯 如何击球",
-            lines: ["① 左侧方向滑块调整瞄准角度（±45°）", "② 白色虚线预测球的运动路径", "③ 右侧力度条上下拖拽控制力度", "④ 点击「击球」按钮出杆", "⑤ 无目标球时可自由调整方向避障", "", "每杆有时间限制，注意计时！"],
+            lines: ["① 左侧力度条上下拖拽控制力度", "② 右侧方向滑块调整瞄准角度（±45°）", "③ 白色虚线可预判母球与目标球路径", "④ 在力度条上松手即可出杆", "⑤ 无目标球时可自由调整方向避障", "", "排位赛每杆限时，注意计时！"],
             hl: null, cardX: 0,
         },
         {
-            title: "🏆 成长 & 金币系统",
-            lines: ["每日签到：连续 7 天奖励逐日递增", "每日任务 + 挑战任务：完成领取金币经验", "成就系统：解锁 10 个永久里程碑", "幸运转盘：消耗金币抽取丰厚奖励", "台面主题：自定义台面颜色风格", "商城：购买和升级球杆提升力量"],
+            title: "🏆 段位 & 金币系统",
+            lines: ["每日签到：连续 7 天奖励逐日递增", "每日任务 + 挑战任务：完成领取金币", "成就系统：解锁 10 个永久里程碑", "幸运转盘：消耗金币抽取丰厚奖励", "台面主题：自定义台面颜色风格", "商城：购买和升级球杆提升力量"],
             hl: "dash", cardX: -250,
         },
         {
@@ -4046,12 +4319,10 @@ export function setupHomeScene(host: any) {
     if (indexNode) indexNode.active = true;
     if (playNode) playNode.active = false;
     if (!indexNode) return;
-    disableLegacyBackground(host);
 
     const dim = ensureDimOverlay(indexNode, "index_dim_overlay", 0);
     dim.active = false;
     clearRuntimeNodes(indexNode, "runtime_");
-    hideLegacyIndexChildren(indexNode);
     createBackground(indexNode);
 
     // ── 两栏布局：排位主线 + 日常面板 ────────────────────────────────
@@ -4060,30 +4331,25 @@ export function setupHomeScene(host: any) {
 
     const profile = loadProfile();
     const selectedMode = profile.selectedMode || "classic8";
+    const leftCardsYOffset = 10;
+    const mainHeaderYOffset = -16;
+    const relaxHeaderYOffset = -12;
 
-    const mainTitle = createLabel(host, indexNode, "runtime_mode_section_title", "排位主线", -290, 274, 26, 360);
+    const relaxTitle = createLabel(host, indexNode, "runtime_mode_relax_title", "轻松来一局", -290, 270 + relaxHeaderYOffset, 22, 320);
+    relaxTitle.horizontalAlign = Label.HorizontalAlign.LEFT;
+    relaxTitle.color = new Color(228, 242, 255, 220);
+
+    createModeCard(host, indexNode, MODE_DEFS[0], -290, 182 + leftCardsYOffset, 580, 92, selectedMode === "classic8");
+    createModeCard(host, indexNode, MODE_DEFS[1], -290, 82 + leftCardsYOffset, 580, 86, selectedMode === "timeRush");
+    createModeCard(host, indexNode, MODE_DEFS[3], -290, -18 + leftCardsYOffset, 580, 86, selectedMode === "obstacle");
+    createModeCard(host, indexNode, MODE_DEFS[2], -290, -118 + leftCardsYOffset, 580, 86, selectedMode === "trickShot");
+
+    const mainTitle = createLabel(host, indexNode, "runtime_mode_section_title", "排位主线", -290, -179 + mainHeaderYOffset, 26, 360);
     mainTitle.horizontalAlign = Label.HorizontalAlign.LEFT;
     mainTitle.fontSize = 26;
     mainTitle.color = new Color(246, 250, 255, 235);
 
-    const mainSub = createLabel(host, indexNode, "runtime_mode_section_sub", "积分决定段位，金币只做入场和保护", -160, 250, 17, 560);
-    mainSub.horizontalAlign = Label.HorizontalAlign.LEFT;
-    mainSub.color = new Color(160, 196, 232, 205);
-
-    createModeCard(host, indexNode, MODE_DEFS[4], -290, 188, 580, 98, selectedMode === "ranked");
-
-    const relaxTitle = createLabel(host, indexNode, "runtime_mode_relax_title", "轻松来一局", -290, 112, 22, 320);
-    relaxTitle.horizontalAlign = Label.HorizontalAlign.LEFT;
-    relaxTitle.color = new Color(228, 242, 255, 220);
-
-    const recommendSub = createLabel(host, indexNode, "runtime_mode_relax_sub", "经典8球默认推荐，其他模式都可直接进入", -132, 94, 15, 560);
-    recommendSub.horizontalAlign = Label.HorizontalAlign.LEFT;
-    recommendSub.color = new Color(138, 174, 206, 196);
-
-    createModeCard(host, indexNode, MODE_DEFS[0], -290, 28, 580, 84, selectedMode === "classic8");
-    createModeCard(host, indexNode, MODE_DEFS[1], -290, -64, 580, 78, selectedMode === "timeRush");
-    createModeCard(host, indexNode, MODE_DEFS[3], -290, -150, 580, 78, selectedMode === "obstacle");
-    createModeCard(host, indexNode, MODE_DEFS[2], -290, -236, 580, 78, selectedMode === "trickShot");
+    createModeCard(host, indexNode, MODE_DEFS[4], -290, -281 + leftCardsYOffset, 580, 98, selectedMode === "ranked");
 
     if (!profile.nickname && sys.localStorage.getItem(PROFILE_PROMPT_KEY) !== "1") {
         sys.localStorage.setItem(PROFILE_PROMPT_KEY, "1");
@@ -4094,6 +4360,8 @@ export function setupHomeScene(host: any) {
     if (sys.localStorage.getItem(TUTORIAL_DONE_KEY) !== "1") {
         setTimeout(() => showTutorialOverlay(host, indexNode), 300);
     }
+    hideLegacyIndexChildren(indexNode);
+    disableLegacyBackground(host);
 }
 
 export function setupModeSelectScene(host: any) {
@@ -4102,24 +4370,26 @@ export function setupModeSelectScene(host: any) {
     if (indexNode) indexNode.active = true;
     if (playNode) playNode.active = false;
     if (!indexNode) return;
-    disableLegacyBackground(host);
 
     const dim = ensureDimOverlay(indexNode, "index_dim_overlay", 0);
     dim.active = false;
     clearRuntimeNodes(indexNode, "runtime_");
-    hideLegacyIndexChildren(indexNode);
     createBackground(indexNode);
 
     createLabel(host, indexNode, "runtime_mode_title", "\u9009\u62e9\u684c\u7403\u6a21\u5f0f", 0, 270, 52, 560);
-    createLabel(host, indexNode, "runtime_mode_sub", "3\u79cd\u73a9\u6cd5\uff0c\u5f3a\u5dee\u5f02\u4f53\u9a8c", 0, 226, 26, 460);
+    createLabel(host, indexNode, "runtime_mode_sub", "5\u79cd\u73a9\u6cd5\uff0c\u5f3a\u5dee\u5f02\u4f53\u9a8c", 0, 226, 26, 460);
 
-    MODE_DEFS.forEach((mode, idx) => {
-        const y = 112 - idx * 162;
-        const card = createPanel(indexNode, `runtime_mode_pick_${mode.key}`, 920, 132, 0, y, mode.color, 18, new Color(255, 255, 255, 225));
+    MODE_DEFS.slice(0, 3).forEach((mode, idx) => {
+        const y = 88 - idx * 152;
+        const cardW = 920;
+        const card = createPanel(indexNode, `runtime_mode_pick_${mode.key}`, cardW, 132, 0, y, mode.color, 18, new Color(255, 255, 255, 225));
+        const buttonW = 150;
+        const buttonX = 340;
         const thumb = new Node(`runtime_mode_pick_thumb_${mode.key}`);
         thumb.setParent(card);
         thumb.setPosition(-344, 0, 0);
-        thumb.addComponent(UITransform).setContentSize(190, 116);
+        const thumbW = 190;
+        thumb.addComponent(UITransform).setContentSize(thumbW, 116);
         const mask = thumb.addComponent(Mask);
         mask.type = Mask.Type.GRAPHICS_RECT;
         const cover = new Node(`runtime_mode_pick_thumb_cover_${mode.key}`);
@@ -4127,17 +4397,25 @@ export function setupModeSelectScene(host: any) {
         cover.setPosition(0, 0, 0);
         applySpriteCover(cover, MODE_COVER_PATH[mode.key], 184, 110);
 
-        createLabel(host, card, `runtime_mode_pick_title_${mode.key}`, mode.title, -190, 18, 40, 420).horizontalAlign = Label.HorizontalAlign.LEFT;
-        createLabel(host, card, `runtime_mode_pick_sub_${mode.key}`, mode.subtitle, -190, -24, 24, 430).horizontalAlign = Label.HorizontalAlign.LEFT;
-        createButton(card, `runtime_mode_pick_btn_${mode.key}`, "开始", 150, 64, 340, 0, () => {
-            beginModeMatch(host, mode.key);
+        // Text area: center between thumbnail right and button left, with generous margins.
+        const thumbRight = -344 + thumbW / 2;  // -249
+        const btnLeft = buttonX - buttonW / 2;  // 265
+        const textX = Math.round((thumbRight + 60 + btnLeft - 30) / 2);  // ≈ 23
+        const textW = Math.min(460, (btnLeft - 30) - (thumbRight + 60));  // ≈ 394
+
+        createLabel(host, card, `runtime_mode_pick_title_${mode.key}`, mode.title, textX, 18, 38, textW);
+        createLabel(host, card, `runtime_mode_pick_sub_${mode.key}`, mode.subtitle, textX, -24, 22, textW);
+        createButton(card, `runtime_mode_pick_btn_${mode.key}`, "开始", buttonW, 64, buttonX, 0, () => {
+            beginModeMatch(host, mode.key, "mode_select_start");
         });
     });
 
-    createButton(indexNode, "runtime_mode_back", "返回大厅", 200, 62, 0, -278, () => {
+    createButton(indexNode, "runtime_mode_back", "返回大厅", 200, 62, 0, -322, () => {
         host.playEffect("btn_press");
         safeLoadScene(host, "Scene_Home");
     });
+    hideLegacyIndexChildren(indexNode);
+    disableLegacyBackground(host);
 }
 
 export function setupShopScene(host: any) {
@@ -4146,16 +4424,16 @@ export function setupShopScene(host: any) {
     if (indexNode) indexNode.active = true;
     if (playNode) playNode.active = false;
     if (!indexNode) return;
-    disableLegacyBackground(host);
 
     const dim = ensureDimOverlay(indexNode, "index_dim_overlay", 0);
     dim.active = false;
     clearRuntimeNodes(indexNode, "runtime_");
-    hideLegacyIndexChildren(indexNode);
     createBackground(indexNode);
     showCueShop(host, indexNode, () => {
         safeLoadScene(host, "Scene_Home");
-    });
+    }, "shop_scene");
+    hideLegacyIndexChildren(indexNode);
+    disableLegacyBackground(host);
 }
 
 export function setupResultScene(host: any) {
@@ -4164,12 +4442,10 @@ export function setupResultScene(host: any) {
     if (indexNode) indexNode.active = true;
     if (playNode) playNode.active = false;
     if (!indexNode) return;
-    disableLegacyBackground(host);
 
     const dim = ensureDimOverlay(indexNode, "index_dim_overlay", 0);
     dim.active = false;
     clearRuntimeNodes(indexNode, "runtime_");
-    hideLegacyIndexChildren(indexNode);
     createBackground(indexNode);
 
     const result = loadResult();
@@ -4218,17 +4494,12 @@ export function setupResultScene(host: any) {
     curY -= 22;
 
     // ── 奖励金币 ──────────────────────────────────────────────────────
+    const rewardRowY = curY;
     const rewardLbl = createLabel(host, card, "runtime_result_reward",
-        `奖励金币  +${result.rewardCoin}`, 0, curY, 28, 580);
+        `奖励金币  +${result.rewardCoin}`, 0, rewardRowY, 28, 580);
     rewardLbl.color = new Color(255, 228, 80, 255);
     curY -= 38;
 
-    // ── 经验（含升级）— 核心信息，紧跟奖励 ────────────────────────────
-    let xpText = `经验 +${result.xpGain || 0}  ·  Lv.${result.level || growth.level}`;
-    if ((result.levelUp || 0) > 0) xpText += `  (升 ${result.levelUp} 级!)`;
-    const xpLbl = createLabel(host, card, "runtime_result_xp", xpText, 0, curY, 22, 700);
-    xpLbl.color = (result.levelUp || 0) > 0 ? new Color(120, 255, 200, 255) : new Color(220, 230, 240, 220);
-    curY -= 30;
 
     // ── 失败差距提示（鼓励性文案）— 核心信息 ────────────────────────────
     if (!result.win && result.closenessHint) {
@@ -4336,41 +4607,67 @@ export function setupResultScene(host: any) {
         });
     }
 
-    // 如果有次要信息，创建可展开/收起的详情区
+    // 如果有次要信息，点击按钮弹浮层（避免 z-order 被遮 & 与下方内容重叠）
     if (detailLines.length > 0) {
-        addSep("runtime_result_sep_detail", curY + 4);
-        curY -= 12;
+        // 与“奖励金币”同一行展示详情入口，减少视觉跳跃
+        rewardLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
+        const rewardUi = rewardLbl.node.getComponent(UITransform);
+        if (rewardUi) rewardUi.setContentSize(420, rewardUi.height);
+        rewardLbl.node.setPosition(-160, rewardRowY, 0);
 
-        const detailContainer = new Node("runtime_result_detail_container");
-        detailContainer.setParent(card);
-        detailContainer.addComponent(UITransform).setContentSize(780, detailLines.length * 26 + 8);
-
-        let detailY = (detailLines.length * 26) / 2 - 8;
-        detailLines.forEach((line, i) => {
-            const lbl = createLabel(host, detailContainer, `runtime_result_detail_${i}`,
-                line.text, 0, detailY - i * 26, 17, 740);
-            lbl.color = line.color;
-        });
-
-        // 默认收起次要信息，点击按钮展开
-        detailContainer.active = false;
-        const detailH = detailLines.length * 26 + 8;
-        detailContainer.setPosition(0, curY - detailH / 2, 0);
-
+        const DETAIL_OVERLAY = "runtime_result_detail_overlay";
         const toggleBtn = createButton(card, "runtime_result_detail_toggle",
-            `查看详情 (${detailLines.length})`, 160, 32, 0, curY - 2, () => {
+            `查看详情 (${detailLines.length})`, 182, 36, 250, rewardRowY - 1, () => {
             host.playEffect("btn_press");
-            const showing = detailContainer.active;
-            detailContainer.active = !showing;
-            const lbl = toggleBtn.getChildByName("Label")?.getComponent(Label);
-            if (lbl) lbl.string = showing ? `查看详情 (${detailLines.length})` : "收起详情";
+            // 已存在则关闭
+            const existing = indexNode.getChildByName(DETAIL_OVERLAY);
+            if (existing) { safeDestroyNode(existing); return; }
+
+            // 浮层挂在 indexNode 上，永远在 card 之上
+            const overlayH = detailLines.length * 32 + 132;
+            const overlay = new Node(DETAIL_OVERLAY);
+            overlay.setParent(indexNode);
+            overlay.setPosition(0, 0, 0);
+            overlay.addComponent(UITransform).setContentSize(900, 720);
+
+            // 半透明遮罩，点击遮罩关闭
+            const mask = new Node("runtime_result_detail_mask");
+            mask.setParent(overlay);
+            mask.setPosition(0, 0, 0);
+            mask.addComponent(UITransform).setContentSize(900, 720);
+            const mg = mask.addComponent(Graphics);
+            mg.fillColor = new Color(0, 0, 0, 150);
+            mg.rect(-450, -360, 900, 720);
+            mg.fill();
+            mask.on(NodeEventType.TOUCH_END, () => safeDestroyNode(overlay));
+
+            // 详情面板，阻止触摸穿透到遮罩
+            const panel = createPanel(overlay, "runtime_result_detail_panel",
+                780, overlayH, 0, 36, new Color(10, 25, 52, 252), 16, new Color(80, 140, 220, 200));
+            panel.on(NodeEventType.TOUCH_END, (evt: any) => { evt.propagationStopped = true; });
+
+            createLabel(host, panel, "runtime_result_detail_title",
+                "本局详情", 0, overlayH / 2 - 34, 22, 600)
+                .color = new Color(200, 220, 255, 255);
+
+            let lineY = overlayH / 2 - 78;
+            detailLines.forEach((line, i) => {
+                const lbl = createLabel(host, panel, `runtime_result_detail_line_${i}`,
+                    line.text, 0, lineY - i * 30, 17, 720);
+                lbl.color = line.color;
+                lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+            });
+
+            createButton(panel, "runtime_result_detail_close", "关闭", 120, 38, 0, -overlayH / 2 + 14, () => {
+                host.playEffect("btn_press");
+                safeDestroyNode(overlay);
+            });
         });
         const toggleLbl = toggleBtn.getChildByName("Label")?.getComponent(Label);
         if (toggleLbl) {
             toggleLbl.fontSize = 16;
             toggleLbl.color = new Color(150, 190, 230, 200);
         }
-        curY -= 20;
     }
 
     // ── 下一局短目标卡 ────────────────────────────────────────────────
@@ -4398,42 +4695,50 @@ export function setupResultScene(host: any) {
     addSep("runtime_result_sep3", curY + 4);
     curY -= 18;
 
-    // ── 主操作按钮 ────────────────────────────────────────────────────
-    const btnY = curY - 31;
+    // ── 按钮重排：第一排主操作（大）/ 第二排次操作（小）──────────────────
+    const btnY = curY - 24;
     const againText = (result.nextMatchPowerBonusPct || 0) > 0
         ? `再来一局  +${result.nextMatchPowerBonusPct}%`
         : "再来一局";
-    createButton(card, "runtime_btn_result_again", againText, 330, 62, -170, btnY, () => {
+    createButton(card, "runtime_btn_result_again", againText, 270, 64, -145, btnY, () => {
         trackRematchClick(result.mode);
-        beginModeMatch(host, result.mode || (loadProfile().selectedMode || "classic8"));
+        beginModeMatch(host, result.mode || (loadProfile().selectedMode || "classic8"), "result_rematch");
     });
-    createButton(card, "runtime_btn_result_home", "返回大厅", 210, 62, 185, btnY, () => {
+    createButton(card, "runtime_btn_result_home", "返回大厅", 270, 64, 145, btnY, () => {
         host.playEffect("btn_press");
         safeLoadScene(host, "Scene_Home");
     });
-    curY -= 74;
+    const subBtnY = btnY - 84;
 
+    // ── 次操作：排位三按钮一排；其他模式双按钮居中 ───────────────────────
     if (result.rankedScore !== undefined) {
-        createButton(card, "runtime_btn_result_season", "赛季结算", 180, 42, 0, curY - 10, () => {
-            host.playEffect("btn_press");
-            showRankedSeasonSettlementPanel(host, indexNode);
-        });
-        curY -= 56;
-    }
-
-    // ── 分享 / 排行 ───────────────────────────────────────────────────
-    curY -= 8;
-    {
-        createButton(card, "runtime_btn_result_share", "分享战绩卡", 190, 50, -115, curY - 25, () => {
+        createButton(card, "runtime_btn_result_share", "分享战绩卡", 170, 46, -190, subBtnY, () => {
             host.playEffect("btn_press");
             trackShareClick("result_card");
             shareResult(result);
         });
-        createButton(card, "runtime_btn_result_rank", "排行榜", 190, 50, 115, curY - 25, () => {
+        createButton(card, "runtime_btn_result_rank", "排行榜", 170, 46, 0, subBtnY, () => {
             host.playEffect("btn_press");
-            showLeaderboardModal(host, indexNode);
+            showLeaderboardModal(host, indexNode, "result_panel");
+        });
+        createButton(card, "runtime_btn_result_season", "赛季结算", 170, 46, 190, subBtnY, () => {
+            host.playEffect("btn_press");
+            showRankedSeasonSettlementPanel(host, indexNode, "result_panel");
+        });
+    } else {
+        // 只有两个次按钮时采用左对齐，避免视觉居中显拥挤
+        createButton(card, "runtime_btn_result_share", "分享战绩卡", 190, 46, -185, subBtnY, () => {
+            host.playEffect("btn_press");
+            trackShareClick("result_card");
+            shareResult(result);
+        });
+        createButton(card, "runtime_btn_result_rank", "排行榜", 190, 46, 25, subBtnY, () => {
+            host.playEffect("btn_press");
+            showLeaderboardModal(host, indexNode, "result_panel");
         });
     }
+    hideLegacyIndexChildren(indexNode);
+    disableLegacyBackground(host);
 }
 
 function getModeAccentHex(mode: string): string {
@@ -4638,13 +4943,13 @@ function shareResult(result: ReturnType<typeof loadResult>) {
     } catch { /* 非微信环境忽略 */ }
 }
 
-function showLeaderboardModal(host: any, indexNode: Node) {
+function showLeaderboardModal(host: any, indexNode: Node, source = "unknown") {
     // 防止重复打开
     const existing = indexNode.getChildByName("runtime_leaderboard_overlay");
     if (existing) { safeDestroyNode(existing); return; }
+    trackPanelOpen("leaderboard_panel", source);
 
-    const profile = loadProfile();
-    syncCurrentPlayerRankScores();
+    setTimeout(() => syncCurrentPlayerRankScores(), 0);
 
     // ── 全屏遮罩 ────────────────────────────────────────────────────
     const overlay = new Node("runtime_leaderboard_overlay");
@@ -4655,11 +4960,9 @@ function showLeaderboardModal(host: any, indexNode: Node) {
     overlayG.fillColor = new Color(0, 0, 0, 180);
     overlayG.rect(-750, -750, 1500, 1500);
     overlayG.fill();
-    // 用 TOUCH_START 而非 Button.EventType.CLICK，避免吃到上层按钮冒泡的 click 事件
-    // scheduleOnce 延一帧再绑定，确保本次"排行榜"按钮的 touch 事件已处理完毕
     const bindOverlayClose = () => {
         overlay.on(NodeEventType.TOUCH_START, (e: any) => {
-            e.propagationStopped = true;  // 先阻断，不让面板再收到
+            e.propagationStopped = true;
             if (overlay.isValid) safeDestroyNode(overlay);
         }, overlay);
     };
@@ -4670,10 +4973,10 @@ function showLeaderboardModal(host: any, indexNode: Node) {
     }
 
     // ── 主面板 ──────────────────────────────────────────────────────
-    const PANEL_W = 640, PANEL_H = 600;
+    const PANEL_W = 680, PANEL_H = 620;
     const panel = new Node("runtime_lb_panel");
     panel.setParent(overlay);
-    panel.setPosition(0, 10, 0);
+    panel.setPosition(0, 8, 0);
     panel.addComponent(UITransform).setContentSize(PANEL_W, PANEL_H);
     const panelG = panel.addComponent(Graphics);
     panelG.fillColor = new Color(8, 20, 44, 252);
@@ -4683,85 +4986,48 @@ function showLeaderboardModal(host: any, indexNode: Node) {
     panelG.lineWidth = 2;
     panelG.roundRect(-PANEL_W / 2, -PANEL_H / 2, PANEL_W, PANEL_H, 20);
     panelG.stroke();
-    // 面板拦截触摸，防止穿透到遮罩触发关闭
     panel.on(NodeEventType.TOUCH_START, (e: any) => { e.propagationStopped = true; }, panel);
 
-    // 标题
-    const titleLbl = createLabel(host, panel, "lb_title", "排行榜", 0, PANEL_H / 2 - 34, 28, 560);
+    const titleLbl = createLabel(host, panel, "lb_title", "排行榜", 0, PANEL_H / 2 - 36, 30, 560);
     titleLbl.color = new Color(255, 218, 80, 255);
     titleLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
 
-    // 关闭按钮
+    const subtitleLbl = createLabel(host, panel, "lb_subtitle", "全服 TOP10", 0, PANEL_H / 2 - 68, 16, 420);
+    subtitleLbl.color = new Color(132, 170, 214, 220);
+    subtitleLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+
     const closeNode = new Node("lb_close");
     closeNode.setParent(panel);
     closeNode.setPosition(PANEL_W / 2 - 32, PANEL_H / 2 - 32, 0);
     closeNode.addComponent(UITransform).setContentSize(48, 48);
     const closeG = closeNode.addComponent(Graphics);
     closeG.fillColor = new Color(60, 60, 80, 200);
-    closeG.circle(0, 0, 22); closeG.fill();
-    const closeLn = new Node("lbl"); closeLn.setParent(closeNode);
+    closeG.circle(0, 0, 22);
+    closeG.fill();
+    const closeLn = new Node("lbl");
+    closeLn.setParent(closeNode);
     closeLn.addComponent(UITransform).setContentSize(44, 44);
     const closeLbl = closeLn.addComponent(Label);
-    closeLbl.string = "✕"; closeLbl.fontSize = 22;
+    closeLbl.string = "✕";
+    closeLbl.fontSize = 22;
     closeLbl.color = new Color(200, 200, 210, 220);
     closeLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
     closeLbl.verticalAlign = Label.VerticalAlign.CENTER;
     closeNode.addComponent(Button);
-    closeNode.on(Button.EventType.CLICK, () => { host.playEffect("btn_press"); safeDestroyNode(overlay); }, closeNode);
+    closeNode.on(Button.EventType.CLICK, () => {
+        host.playEffect("btn_press");
+        safeDestroyNode(overlay);
+    }, closeNode);
 
-    // ── 标签栏 ──────────────────────────────────────────────────────
-    const SCOPE_TAB_Y = PANEL_H / 2 - 86;
-    const CATEGORY_TAB_Y = SCOPE_TAB_Y - 48;
-    const TAB_W = 108, TAB_H = 36, TAB_GAP = 8;
-    const scopeGroupW = TAB_W * RANK_SCOPES.length + TAB_GAP * (RANK_SCOPES.length - 1);
-    const scopeStartX = -scopeGroupW / 2 + TAB_W / 2;
+    // ── 分类标签栏（仅保留榜单类型）──────────────────────────────────
+    const CATEGORY_TAB_Y = PANEL_H / 2 - 112;
+    const TAB_W = 136, TAB_H = 38, TAB_GAP = 12;
     const catGroupW = TAB_W * RANK_CATEGORIES.length + TAB_GAP * (RANK_CATEGORIES.length - 1);
     const catStartX = -catGroupW / 2 + TAB_W / 2;
 
     let activeCategory: RankCategory = RANK_CATEGORIES[0];
-    let activeScope: RankScope = "friend";
     const categoryTabNodes: Node[] = [];
-    const scopeTabNodes: Node[] = [];
     let requestSeq = 0;
-
-    // 内容区容器（每次切换 tab 时清空重建）
-    const contentArea = new Node("lb_content");
-    contentArea.setParent(panel);
-    contentArea.setPosition(0, -52, 0);
-    contentArea.addComponent(UITransform).setContentSize(PANEL_W - 40, 348);
-
-    const scopeHintNode = new Node("lb_scope_hint");
-    scopeHintNode.setParent(panel);
-    scopeHintNode.setPosition(0, CATEGORY_TAB_Y - 36, 0);
-    scopeHintNode.addComponent(UITransform).setContentSize(PANEL_W - 56, 26);
-    const scopeHintLbl = scopeHintNode.addComponent(Label);
-    scopeHintLbl.fontSize = 15;
-    scopeHintLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-    scopeHintLbl.verticalAlign = Label.VerticalAlign.CENTER;
-    scopeHintLbl.color = new Color(132, 170, 214, 220);
-
-    // 我的成绩栏（背景节点 + 独立文字子节点，避免同节点双 UIRenderer）
-    const myScoreNode = new Node("lb_my_score");
-    myScoreNode.setParent(panel);
-    myScoreNode.setPosition(0, -PANEL_H / 2 + 38, 0);
-    myScoreNode.addComponent(UITransform).setContentSize(PANEL_W - 60, 36);
-    const myScoreBg = myScoreNode.addComponent(Graphics);
-    myScoreBg.fillColor = new Color(20, 50, 90, 200);
-    myScoreBg.roundRect(-(PANEL_W - 60) / 2, -18, PANEL_W - 60, 36, 10);
-    myScoreBg.fill();
-    const myScoreLblNode = new Node("lbl");
-    myScoreLblNode.setParent(myScoreNode);
-    myScoreLblNode.setPosition(0, 0, 0);
-    myScoreLblNode.addComponent(UITransform).setContentSize(PANEL_W - 60, 36);
-    const myScoreLbl = myScoreLblNode.addComponent(Label);
-    myScoreLbl.fontSize = 18;
-    myScoreLbl.color = new Color(140, 210, 255, 230);
-    myScoreLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-    myScoreLbl.verticalAlign = Label.VerticalAlign.CENTER;
-
-    const refreshTitle = () => {
-        titleLbl.string = `排行榜 · ${RANK_SCOPE_DISPLAY[activeScope]}`;
-    };
 
     const redrawCategoryTabs = () => {
         categoryTabNodes.forEach((tn, i) => {
@@ -4781,89 +5047,73 @@ function showLeaderboardModal(host: any, indexNode: Node) {
         });
     };
 
-    const redrawScopeTabs = () => {
-        scopeTabNodes.forEach((tn, i) => {
-            const scope = RANK_SCOPES[i];
-            const isActive = scope === activeScope;
-            const tg = tn.getComponent(Graphics)!;
-            tg.clear();
-            tg.fillColor = isActive ? new Color(50, 132, 84, 240) : new Color(18, 42, 56, 200);
-            tg.strokeColor = isActive ? new Color(124, 224, 166, 255) : new Color(66, 116, 148, 140);
-            tg.lineWidth = isActive ? 2 : 1;
-            tg.roundRect(-TAB_W / 2, -TAB_H / 2, TAB_W, TAB_H, 10);
-            tg.fill();
-            tg.roundRect(-TAB_W / 2, -TAB_H / 2, TAB_W, TAB_H, 10);
-            tg.stroke();
-            const lbl = tn.getChildByName("lbl")?.getComponent(Label);
-            if (lbl) lbl.color = isActive ? new Color(220, 245, 228, 255) : new Color(138, 176, 194, 210);
-        });
-    };
+    // 表头
+    const headerY = CATEGORY_TAB_Y - 48;
+    const header = new Node("lb_header");
+    header.setParent(panel);
+    header.setPosition(0, headerY, 0);
+    header.addComponent(UITransform).setContentSize(PANEL_W - 54, 26);
+    const headerG = header.addComponent(Graphics);
+    headerG.fillColor = new Color(20, 46, 78, 190);
+    headerG.roundRect(-(PANEL_W - 54) / 2, -13, PANEL_W - 54, 26, 8);
+    headerG.fill();
 
-    const setScopeHint = (text: string, color?: Color) => {
-        scopeHintLbl.string = text;
-        scopeHintLbl.color = color || new Color(132, 170, 214, 220);
-    };
+    const headerRank = createLabel(host, header, "lb_header_rank", "名次", -(PANEL_W - 54) / 2 + 44, 0, 14, 80);
+    headerRank.horizontalAlign = Label.HorizontalAlign.CENTER;
+    headerRank.color = new Color(150, 190, 230, 220);
+
+    const headerName = createLabel(host, header, "lb_header_name", "玩家", -(PANEL_W - 54) / 2 + 162, 0, 14, 220);
+    headerName.horizontalAlign = Label.HorizontalAlign.LEFT;
+    headerName.color = new Color(150, 190, 230, 220);
+
+    const headerScore = createLabel(host, header, "lb_header_score", "成绩", (PANEL_W - 54) / 2 - 78, 0, 14, 130);
+    headerScore.horizontalAlign = Label.HorizontalAlign.RIGHT;
+    headerScore.color = new Color(150, 190, 230, 220);
+
+    // 内容区
+    const contentArea = new Node("lb_content");
+    contentArea.setParent(panel);
+    contentArea.setPosition(0, -44, 0);
+    contentArea.addComponent(UITransform).setContentSize(PANEL_W - 42, 376);
+
+    // 我的成绩
+    const myScoreNode = new Node("lb_my_score");
+    myScoreNode.setParent(panel);
+    myScoreNode.setPosition(0, -PANEL_H / 2 + 42, 0);
+    myScoreNode.addComponent(UITransform).setContentSize(PANEL_W - 64, 40);
+    const myScoreBg = myScoreNode.addComponent(Graphics);
+    myScoreBg.fillColor = new Color(20, 50, 90, 215);
+    myScoreBg.roundRect(-(PANEL_W - 64) / 2, -20, PANEL_W - 64, 40, 10);
+    myScoreBg.fill();
+    const myScoreLblNode = new Node("lbl");
+    myScoreLblNode.setParent(myScoreNode);
+    myScoreLblNode.setPosition(0, 0, 0);
+    myScoreLblNode.addComponent(UITransform).setContentSize(PANEL_W - 64, 40);
+    const myScoreLbl = myScoreLblNode.addComponent(Label);
+    myScoreLbl.fontSize = 18;
+    myScoreLbl.color = new Color(140, 210, 255, 230);
+    myScoreLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+    myScoreLbl.verticalAlign = Label.VerticalAlign.CENTER;
 
     const loadTabContent = (cat: RankCategory) => {
-        const reqScope = activeScope;
         const reqId = ++requestSeq;
-
-        // 清空内容区
-        contentArea.destroyAllChildren();
-
-        // 更新"我的成绩"栏
         const meta = RANK_DISPLAY[cat];
-        const myVal = (() => {
-            switch (cat) {
-                case "wealth": return profile.coin || 0;
-                case "ranked": return profile.rankedScore || 1000;
-            }
-        })();
+        const latestProfile = loadProfile();
+        const myVal = cat === "wealth"
+            ? (latestProfile.coin || 0)
+            : (latestProfile.rankedScore || 1000);
         myScoreLbl.string = `${meta.myScoreLabel}：${meta.formatScore(myVal)}`;
 
-        // 加载中提示
-        const loadingNode = new Node("lb_loading");
-        loadingNode.setParent(contentArea);
-        loadingNode.setPosition(0, 80, 0);
-        loadingNode.addComponent(UITransform).setContentSize(500, 36);
-        const loadingLbl = loadingNode.addComponent(Label);
-        loadingLbl.string = `加载${RANK_SCOPE_DISPLAY[reqScope]}...`;
-        loadingLbl.fontSize = 20;
-        loadingLbl.color = new Color(140, 170, 200, 180);
-        loadingLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-
-        const key = RANK_KEY_MAP[cat];
-        fetchFriendRankByKey(key, (entries: FriendRankEntry[], metaInfo) => {
-            if (!contentArea.isValid) return;
-            if (reqId !== requestSeq) return;
-            if (reqScope !== activeScope || cat !== activeCategory) return;
-
-            const friendCount = metaInfo?.friendCount ?? entries.length;
-            if (reqScope === "friend" && friendCount < FRIEND_RANK_AUTO_SWITCH_THRESHOLD) {
-                activeScope = "global";
-                refreshTitle();
-                redrawScopeTabs();
-                setScopeHint(`好友不足${FRIEND_RANK_AUTO_SWITCH_THRESHOLD}人，已自动切换到全服榜`, new Color(255, 208, 120, 235));
-                loadTabContent(cat);
-                return;
-            }
-
+        const renderEntries = (entries: FriendRankEntry[], loading = false) => {
             contentArea.destroyAllChildren();
-            if (reqScope === "friend") {
-                setScopeHint(`好友榜人数：${friendCount}（不足可邀请好友）`);
-            } else {
-                setScopeHint("展示全服 TOP10，随时都有可挑战目标");
-            }
 
             if (entries.length === 0) {
                 const emptyNode = new Node("lb_empty");
                 emptyNode.setParent(contentArea);
-                emptyNode.setPosition(0, 60, 0);
+                emptyNode.setPosition(0, 70, 0);
                 emptyNode.addComponent(UITransform).setContentSize(500, 80);
                 const emptyLbl = emptyNode.addComponent(Label);
-                emptyLbl.string = reqScope === "friend"
-                    ? "好友榜暂无数据\n邀请好友来挑战即可上榜"
-                    : "全服榜暂无数据\n完成一局游戏后即可上榜";
+                emptyLbl.string = "全服榜暂无数据\n完成一局游戏后即可上榜";
                 emptyLbl.fontSize = 19;
                 emptyLbl.lineHeight = 30;
                 emptyLbl.color = new Color(140, 160, 190, 180);
@@ -4871,16 +5121,29 @@ function showLeaderboardModal(host: any, indexNode: Node) {
                 return;
             }
 
-            const ROW_H = 46, ROW_W = PANEL_W - 60;
-            const topY = Math.min(entries.length - 1, 6) * ROW_H / 2 + 20;
-            const visibleCount = Math.min(entries.length, 7);
+            if (loading) {
+                const loadingNode = new Node("lb_loading");
+                loadingNode.setParent(contentArea);
+                loadingNode.setPosition(0, 176, 0);
+                loadingNode.addComponent(UITransform).setContentSize(500, 28);
+                const loadingLbl = loadingNode.addComponent(Label);
+                loadingLbl.string = "同步全服榜...";
+                loadingLbl.fontSize = 16;
+                loadingLbl.color = new Color(140, 170, 200, 180);
+                loadingLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+            }
+
+            const visibleCount = Math.min(entries.length, 10);
+            const ROW_H = 38;
+            const ROW_W = PANEL_W - 54;
+            const contentH = contentArea.getComponent(UITransform)?.height ?? 392;
+            const topY = contentH / 2 - ROW_H / 2 - 8;
 
             for (let i = 0; i < visibleCount; i++) {
                 const entry = entries[i];
                 const ry = topY - i * ROW_H;
                 const isTop3 = i < 3;
 
-                // 行背景
                 const rowBg = new Node(`lb_row_bg_${i}`);
                 rowBg.setParent(contentArea);
                 rowBg.setPosition(0, ry, 0);
@@ -4893,99 +5156,83 @@ function showLeaderboardModal(host: any, indexNode: Node) {
                 rbg.fill();
                 if (isTop3) {
                     rbg.strokeColor = i === 0 ? new Color(255, 210, 40, 120)
-                                   : i === 1 ? new Color(200, 200, 200, 100)
-                                   :            new Color(200, 130, 50, 100);
+                        : i === 1 ? new Color(200, 200, 200, 100)
+                            : new Color(200, 130, 50, 100);
                     rbg.lineWidth = 1.5;
                     rbg.roundRect(-ROW_W / 2, -(ROW_H - 4) / 2, ROW_W, ROW_H - 4, 8);
                     rbg.stroke();
                 }
 
-                // 名次
                 const rankNode = new Node(`lb_rank_${i}`);
                 rankNode.setParent(contentArea);
-                rankNode.setPosition(-ROW_W / 2 + 36, ry, 0);
-                rankNode.addComponent(UITransform).setContentSize(52, ROW_H);
+                rankNode.setPosition(-ROW_W / 2 + 44, ry, 0);
+                rankNode.addComponent(UITransform).setContentSize(64, ROW_H);
                 const rankLbl = rankNode.addComponent(Label);
                 rankLbl.string = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `${i + 1}`;
-                rankLbl.fontSize = isTop3 ? 22 : 18;
+                rankLbl.fontSize = isTop3 ? 20 : 17;
                 rankLbl.horizontalAlign = Label.HorizontalAlign.CENTER;
                 rankLbl.verticalAlign = Label.VerticalAlign.CENTER;
                 if (!isTop3) {
                     rankLbl.color = new Color(160, 180, 210, 200);
                 }
 
-                // 昵称
                 const nameNode = new Node(`lb_name_${i}`);
                 nameNode.setParent(contentArea);
-                nameNode.setPosition(-ROW_W / 2 + 150, ry, 0);
+                nameNode.setPosition(-ROW_W / 2 + 162, ry, 0);
                 nameNode.addComponent(UITransform).setContentSize(260, ROW_H);
                 const nameLbl = nameNode.addComponent(Label);
-                const shownName = entry.nickname.slice(0, entry.isSelf ? 8 : 10);
+                const shownName = entry.nickname.slice(0, entry.isSelf ? 10 : 12);
                 nameLbl.string = entry.isSelf ? `${shownName}(我)` : shownName;
-                nameLbl.fontSize = 19;
+                nameLbl.fontSize = 18;
                 nameLbl.horizontalAlign = Label.HorizontalAlign.LEFT;
                 nameLbl.verticalAlign = Label.VerticalAlign.CENTER;
                 nameLbl.color = isTop3
                     ? (i === 0 ? new Color(255, 228, 100, 255) : new Color(220, 230, 240, 240))
                     : new Color(180, 200, 220, 210);
 
-                // 成绩
                 const scoreNode = new Node(`lb_score_${i}`);
                 scoreNode.setParent(contentArea);
-                scoreNode.setPosition(ROW_W / 2 - 70, ry, 0);
-                scoreNode.addComponent(UITransform).setContentSize(130, ROW_H);
+                scoreNode.setPosition(ROW_W / 2 - 78, ry, 0);
+                scoreNode.addComponent(UITransform).setContentSize(140, ROW_H);
                 const scoreLbl = scoreNode.addComponent(Label);
                 scoreLbl.string = RANK_DISPLAY[cat].formatScore(entry.score);
-                scoreLbl.fontSize = 19;
+                scoreLbl.fontSize = 18;
                 scoreLbl.horizontalAlign = Label.HorizontalAlign.RIGHT;
                 scoreLbl.verticalAlign = Label.VerticalAlign.CENTER;
                 scoreLbl.color = isTop3
                     ? new Color(255, 220, 100, 255)
                     : new Color(180, 210, 240, 220);
             }
-        }, reqScope);
+        };
+
+        // 先秒开本地“我”这一行，降低首屏等待感，再异步刷新全服榜。
+        const myNickRaw = String(latestProfile.nickname || "").trim();
+        const optimisticNick = (myNickRaw || "我").slice(0, 12);
+        renderEntries([{ nickname: optimisticNick, avatarUrl: "", score: Math.max(0, Math.floor(myVal)), isSelf: true }], true);
+
+        const key = RANK_KEY_MAP[cat];
+        fetchFriendRankByKey(key, (entries: FriendRankEntry[]) => {
+            if (!contentArea.isValid) return;
+            if (reqId !== requestSeq) return;
+            if (cat !== activeCategory) return;
+            renderEntries(entries, false);
+        }, "global");
     };
 
-    // 创建榜单来源按钮（好友榜 / 全服榜）
-    RANK_SCOPES.forEach((scope, i) => {
-        const tx = scopeStartX + i * (TAB_W + TAB_GAP);
-        const tabNode = new Node(`lb_scope_tab_${scope}`);
-        tabNode.setParent(panel);
-        tabNode.setPosition(tx, SCOPE_TAB_Y, 0);
-        tabNode.addComponent(UITransform).setContentSize(TAB_W, TAB_H);
-        tabNode.addComponent(Graphics); // drawn by redrawScopeTabs
-        const ln = new Node("lbl"); ln.setParent(tabNode);
-        ln.addComponent(UITransform).setContentSize(TAB_W - 4, TAB_H - 4);
-        const lbl = ln.addComponent(Label);
-        lbl.string = RANK_SCOPE_DISPLAY[scope];
-        lbl.fontSize = 17;
-        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-        lbl.verticalAlign = Label.VerticalAlign.CENTER;
-        tabNode.addComponent(Button);
-        tabNode.on(Button.EventType.CLICK, () => {
-            if (activeScope === scope) return;
-            activeScope = scope;
-            host.playEffect("btn_press");
-            refreshTitle();
-            redrawScopeTabs();
-            loadTabContent(activeCategory);
-        }, tabNode);
-        scopeTabNodes.push(tabNode);
-    });
-
-    // 创建分类按钮（财富榜 / 段位榜）
+    // 分类按钮（财富榜 / 段位榜）
     RANK_CATEGORIES.forEach((cat, i) => {
         const tx = catStartX + i * (TAB_W + TAB_GAP);
         const tabNode = new Node(`lb_tab_${cat}`);
         tabNode.setParent(panel);
         tabNode.setPosition(tx, CATEGORY_TAB_Y, 0);
         tabNode.addComponent(UITransform).setContentSize(TAB_W, TAB_H);
-        tabNode.addComponent(Graphics); // drawn by redrawCategoryTabs
-        const ln = new Node("lbl"); ln.setParent(tabNode);
+        tabNode.addComponent(Graphics);
+        const ln = new Node("lbl");
+        ln.setParent(tabNode);
         ln.addComponent(UITransform).setContentSize(TAB_W - 4, TAB_H - 4);
         const lbl = ln.addComponent(Label);
         lbl.string = RANK_DISPLAY[cat].label;
-        lbl.fontSize = 17;
+        lbl.fontSize = 18;
         lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
         lbl.verticalAlign = Label.VerticalAlign.CENTER;
         tabNode.addComponent(Button);
@@ -4999,35 +5246,20 @@ function showLeaderboardModal(host: any, indexNode: Node) {
         categoryTabNodes.push(tabNode);
     });
 
-    // 分隔线：来源和分类之间
-    const sepTop = new Node("lb_sep_top");
-    sepTop.setParent(panel);
-    sepTop.setPosition(0, CATEGORY_TAB_Y + TAB_H / 2 + 8, 0);
-    sepTop.addComponent(UITransform).setContentSize(PANEL_W - 40, 1);
-    const sepTopG = sepTop.addComponent(Graphics);
-    sepTopG.fillColor = new Color(60, 100, 160, 120);
-    sepTopG.rect(-(PANEL_W - 40) / 2, 0, PANEL_W - 40, 1);
-    sepTopG.fill();
-
-    // 分隔线：分类和内容之间
     const sepBottom = new Node("lb_sep_bottom");
     sepBottom.setParent(panel);
-    sepBottom.setPosition(0, CATEGORY_TAB_Y - TAB_H / 2 - 10, 0);
+    sepBottom.setPosition(0, CATEGORY_TAB_Y - TAB_H / 2 - 12, 0);
     sepBottom.addComponent(UITransform).setContentSize(PANEL_W - 40, 1);
     const sepBottomG = sepBottom.addComponent(Graphics);
     sepBottomG.fillColor = new Color(60, 100, 160, 120);
     sepBottomG.rect(-(PANEL_W - 40) / 2, 0, PANEL_W - 40, 1);
     sepBottomG.fill();
 
-    // 初始化第一个 tab
-    refreshTitle();
-    redrawScopeTabs();
     redrawCategoryTabs();
-    setScopeHint("优先展示好友榜，人数不足会自动切到全服榜");
     loadTabContent(activeCategory);
 }
 
 // 向后兼容（结算页仍然可调用）
 function showFriendRankPanel(host: any, indexNode: Node) {
-    showLeaderboardModal(host, indexNode);
+    showLeaderboardModal(host, indexNode, "shortcut");
 }
