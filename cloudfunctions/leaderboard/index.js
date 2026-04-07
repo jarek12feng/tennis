@@ -1,4 +1,4 @@
-﻿const cloud = require("wx-server-sdk");
+const cloud = require("wx-server-sdk");
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 
@@ -7,6 +7,7 @@ const DEFAULT_TOP_LIMIT = 10;
 const MAX_TOP_LIMIT = 50;
 const COLLECTION = "leaderboard";
 const VALID_BOARDS = ["wealth", "ranked"];
+const MAX_SCORE = 9999999;
 
 function normalizeBoard(raw) {
   const board = String(raw || "").trim();
@@ -21,7 +22,7 @@ function normalizeNickname(raw) {
 function normalizeScore(raw) {
   const score = Number(raw);
   if (!Number.isFinite(score)) return 0;
-  return Math.max(0, Math.floor(score));
+  return Math.min(Math.max(0, Math.floor(score)), MAX_SCORE);
 }
 
 function normalizeLimit(raw) {
@@ -33,6 +34,14 @@ function normalizeLimit(raw) {
 exports.main = async (event) => {
   const { OPENID } = cloud.getWXContext();
   const action = String(event?.action || "").trim();
+
+  if (action === "checkNickname") {
+    const text = normalizeNickname(event?.nickname);
+    const result = await cloud.openapi.security.msgSecCheck({ content: text });
+    // errCode 0 = 通过，87014 = 违规内容
+    return { ok: result.errCode === 0 };
+  }
+
   const board = normalizeBoard(event?.board);
 
   if (!board) {
