@@ -37,9 +37,13 @@ exports.main = async (event) => {
 
   if (action === "checkNickname") {
     const text = normalizeNickname(event?.nickname);
-    const result = await cloud.openapi.security.msgSecCheck({ content: text });
-    // errCode 0 = 通过，87014 = 违规内容
-    return { ok: result.errCode === 0 };
+    try {
+      const result = await cloud.openapi.security.msgSecCheck({ content: text });
+      // errCode 0 = 通过，87014 = 违规内容
+      return { ok: result.errCode === 0 };
+    } catch (err) {
+      return { ok: false, reason: "check_failed", message: String(err?.message || err) };
+    }
   }
 
   const board = normalizeBoard(event?.board);
