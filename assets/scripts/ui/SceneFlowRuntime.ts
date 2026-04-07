@@ -1408,11 +1408,11 @@ function showProfileEditor(host: any, indexNode: Node) {
                 host.showTips("资料已更新");
                 setupHomeScene(host);
             } else {
-                if (btnComp) btnComp.interactable = true;
+                if (saveBtn.isValid && btnComp) btnComp.interactable = true;
                 host.showTips("昵称包含违规内容，请修改");
             }
         }).catch(() => {
-            if (btnComp) btnComp.interactable = true;
+            if (saveBtn.isValid && btnComp) btnComp.interactable = true;
             host.showTips("网络异常，请重试");
         });
     });
